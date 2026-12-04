@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="MercaNova.Api/MercaNova.Api.csproj" />
+  <Project Path="MercaNova.Evals/MercaNova.Evals.csproj" />
+  <Project Path="MercaNova.Tests.Integration/MercaNova.Tests.Integration.csproj" />
+  <Project Path="MercaNova.Tests.Unit/MercaNova.Tests.Unit.csproj" />
+</Solution>

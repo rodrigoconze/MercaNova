@@ -1,0 +1,29 @@
+<header class="topbar">
+  <a class="brand" routerLink="/">MercaNova</a>
+  <nav aria-label="Principal">
+    <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Inicio</a>
+  </nav>
+</header>
+
+<main>
+  <router-outlet />
+</main>
+
+<footer class="status" aria-live="polite">
+  @switch (api().kind) {
+    @case ('loading') {
+      <span>Conectando con la API…</span>
+    }
+    @case ('unreachable') {
+      <span class="bad">API no disponible</span>
+    }
+    @case ('ready') {
+      @if (health(); as h) {
+        <span [class.ok]="h.status === 'ok'" [class.warn]="h.status !== 'ok'">
+          API: {{ h.status }} · Base: {{ h.database ? 'conectada' : 'sin conexión' }} ·
+          Asistente ({{ h.llmProvider }}): {{ h.llmConfigured ? 'configurado' : 'no configurado' }}
+        </span>
+      }
+    }
+  }
+</footer>

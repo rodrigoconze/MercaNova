@@ -1,0 +1,741 @@
+openapi: 3.1.0
+info:
+  title: MercaNova API
+  version: 0.2.0-draft
+  description: |
+    Contrato de la API de MercaNova.
+    - Todas las rutas salvo /api/health requieren el header X-Session-Id (UUID generado por el frontend).
+    - Precios en USD. Precio y stock se leen del estado actual de la base en cada respuesta.
+    - Errores: application/problem+json (RFC 9457) con un `code` estable.
+servers:
+  - url: /api
+tags:
+  - name: System
+  - name: Catalog
+  - name: Cart
+  - name: Checkout
+  - name: Orders
+  - name: Assistant
+  - name: Voice
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Estado del servicio
+      security: []
+      responses:
+        '200':
+          description: Base disponible (status ok, o degraded si no hay LLM configurado)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: Base no disponible (status degraded, database false)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  /categories:
+    get:
+      tags: [Catalog]
+      summary: Categorías con subcategorías
+      parameters: [ { $ref: '#/components/parameters/SessionId' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Category' }
+
+  /products:
+    get:
+      tags: [Catalog]
+      summary: Listado y búsqueda de productos
+      description: |
+        `q` usa búsqueda semántica si hay embeddings y LLM disponibles; si no, full-text (header X-Search-Mode indica cuál se usó).
+        Nunca incluye productos inactivos (decisión P4).
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - { name: q, in: query, schema: { type: string, maxLength: 200 } }
+        - { name: category, in: query, schema: { type: string }, description: category_id }
+        - { name: brand, in: query, schema: { type: string }, description: brand_id }
+        - { name: minPrice, in: query, schema: { type: number, minimum: 0 } }
+        - { name: maxPrice, in: query, schema: { type: number, minimum: 0 } }
+        - { name: inStock, in: query, schema: { type: boolean } }
+        - { name: sort, in: query, schema: { type: string, enum: [relevance, price_asc, price_desc, rating] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 48, default: 24 } }
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Search-Mode: { schema: { type: string, enum: [semantic, fulltext, none] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+
+  /products/{productId}:
+    get:
+      tags: [Catalog]
+      summary: Detalle de producto (specs, precio y stock actuales, alternativas)
+      description: Un producto inactivo responde 404 PRODUCT_NOT_FOUND (decisión P4).
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductDetail' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /warehouses:
+    get:
+      tags: [Catalog]
+      summary: Sucursales (para elegir retiro)
+      parameters: [ { $ref: '#/components/parameters/SessionId' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Warehouse' }
+
+  /cart:
+    get:
+      tags: [Cart]
+      summary: Carrito de la sesión con precios y stock actuales
+      parameters: [ { $ref: '#/components/parameters/SessionId' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+    delete:
+      tags: [Cart]
+      summary: Vaciar carrito
+      parameters: [ { $ref: '#/components/parameters/SessionId' } ]
+      responses:
+        '200':
+          description: Carrito vacío
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+
+  /cart/items:
+    post:
+      tags: [Cart]
+      summary: Agregar producto (suma a la cantidad existente)
+      parameters: [ { $ref: '#/components/parameters/SessionId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, quantity]
+              properties:
+                productId: { type: string, example: MN-HDP-0005 }
+                quantity: { type: integer, minimum: 1, maximum: 10 }
+      responses:
+        '200':
+          description: Carrito actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: INSUFFICIENT_STOCK | OUT_OF_STOCK (un inactivo responde 404)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /cart/items/{productId}:
+    patch:
+      tags: [Cart]
+      summary: Cambiar cantidad
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/ProductId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quantity]
+              properties:
+                quantity: { type: integer, minimum: 1, maximum: 10 }
+      responses:
+        '200':
+          description: Carrito actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [Cart]
+      summary: Quitar producto
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: Carrito actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /checkout/preview:
+    post:
+      tags: [Checkout]
+      summary: Resumen a confirmar (no modifica stock)
+      description: Valida carrito, precios y stock actuales. Devuelve un previewId de un solo uso que vence en 10 minutos.
+      parameters: [ { $ref: '#/components/parameters/SessionId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CheckoutRequest' }
+      responses:
+        '200':
+          description: Resumen (puede incluir issues de stock que impiden confirmar)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckoutPreview' }
+        '409':
+          description: CART_EMPTY
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /orders:
+    post:
+      tags: [Orders]
+      summary: Confirmar compra ficticia
+      description: |
+        Requiere confirmación explícita (`confirm: true`) y un previewId vigente de la misma sesión.
+        En una transacción: bloquea inventario, revalida contra el preview, asigna depósitos, descuenta stock, crea la orden y vacía el carrito.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [previewId, confirm]
+              properties:
+                previewId: { type: string, format: uuid }
+                confirm: { type: boolean, const: true }
+      responses:
+        '201':
+          description: Orden creada (o la misma orden si se repite la Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400':
+          description: CONFIRMATION_REQUIRED
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: PREVIEW_EXPIRED | PREVIEW_USED | CART_CHANGED | PRICE_CHANGED | INSUFFICIENT_STOCK | INSUFFICIENT_STOCK_AT_WAREHOUSE
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    get:
+      tags: [Orders]
+      summary: Historial de órdenes de la sesión
+      parameters: [ { $ref: '#/components/parameters/SessionId' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OrderSummary' }
+
+  /orders/{orderNumber}:
+    get:
+      tags: [Orders]
+      summary: Detalle de orden
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - { name: orderNumber, in: path, required: true, schema: { type: string, example: MN-000123 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /conversations:
+    post:
+      tags: [Assistant]
+      summary: Nueva conversación
+      parameters: [ { $ref: '#/components/parameters/SessionId' } ]
+      responses:
+        '201':
+          description: Creada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversationId, createdAt]
+                properties:
+                  conversationId: { type: string, format: uuid }
+                  createdAt: { type: string, format: date-time }
+
+  /conversations/{conversationId}/messages:
+    get:
+      tags: [Assistant]
+      summary: Mensajes visibles de la conversación (sin mensajes de tools)
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ChatMessage' }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [Assistant]
+      summary: Enviar mensaje al asistente (un turno del agente)
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 1000 }
+                inputMode: { type: string, enum: [text, voice], default: text }
+      responses:
+        '200':
+          description: Respuesta del asistente (también en modo degradado, con `degraded=true`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssistantReply' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+
+  /agent-runs/{runId}:
+    get:
+      tags: [Assistant]
+      summary: Traza de un turno del agente
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentRun' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /voice/transcriptions:
+    post:
+      tags: [Voice]
+      summary: Transcribir audio a texto
+      parameters: [ { $ref: '#/components/parameters/SessionId' } ]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [audio]
+              properties:
+                audio:
+                  type: string
+                  format: binary
+                  description: WAV mono 16 kHz, máx. 2 MB (~60 s)
+                language: { type: string, default: es }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text]
+                properties:
+                  text: { type: string }
+                  durationMs: { type: integer }
+        '413': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/Problem' }
+        '422':
+          description: EMPTY_TRANSCRIPTION (audio sin voz reconocible)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: TRANSCRIPTION_UNAVAILABLE
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+components:
+  parameters:
+    SessionId:
+      name: X-Session-Id
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      schema: { type: string, example: MN-MON-0001 }
+    ConversationId:
+      name: conversationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Problem:
+      description: Error
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          type: string
+          description: Código estable para el frontend
+          examples: [PRODUCT_NOT_FOUND, PRODUCT_INACTIVE, INSUFFICIENT_STOCK, CART_EMPTY, CONFIRMATION_REQUIRED, PREVIEW_EXPIRED, PRICE_CHANGED, VALIDATION_ERROR, RATE_LIMITED]
+        errors:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+        traceId: { type: string }
+
+    Health:
+      type: object
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        database: { type: boolean }
+        llmConfigured: { type: boolean }
+        llmProvider: { type: string, enum: [gemini, ollama] }
+        productsIndexed: { type: integer }
+        productsTotal: { type: integer }
+
+    Category:
+      type: object
+      required: [categoryId, name, subcategories]
+      properties:
+        categoryId: { type: string, example: CAT03 }
+        name: { type: string, example: Headphones }
+        subcategories:
+          type: array
+          items:
+            type: object
+            properties:
+              subcategoryId: { type: string }
+              name: { type: string }
+
+    Money:
+      type: number
+      description: USD, 2 decimales
+      example: 157.19
+
+    Availability:
+      type: object
+      required: [availableQty, status]
+      properties:
+        availableQty: { type: integer, minimum: 0, description: Suma de available_qty de los 5 depósitos }
+        status: { type: string, enum: [in_stock, low_stock, out_of_stock] }
+
+    Warehouse:
+      type: object
+      required: [warehouseId, name, city, pickupEnabled]
+      properties:
+        warehouseId: { type: string, example: WH-MVD-CEN }
+        name: { type: string, example: MercaNova Centro }
+        city: { type: string }
+        department: { type: string }
+        pickupEnabled: { type: boolean }
+
+    ProductSummary:
+      type: object
+      required: [productId, sku, name, brand, category, currentPrice, availability]
+      properties:
+        productId: { type: string }
+        sku: { type: string }
+        name: { type: string }
+        brand: { type: string }
+        category: { type: string }
+        subcategory: { type: string }
+        shortDescription: { type: string }
+        keyFeatures: { type: array, items: { type: string } }
+        imageUrl: { type: string }
+        rating: { type: number }
+        reviewCount: { type: integer }
+        currentPrice: { $ref: '#/components/schemas/Money' }
+        listPrice: { $ref: '#/components/schemas/Money' }
+        discountPercent: { type: integer }
+        availability: { $ref: '#/components/schemas/Availability' }
+
+    ProductPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ProductSummary' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+
+    Spec:
+      type: object
+      required: [group, name, hasValue]
+      properties:
+        group: { type: string, example: Durability }
+        name: { type: string, example: Water Resistance }
+        hasValue: { type: boolean, description: false = sin dato (no significa "No") }
+        valueText: { type: [string, 'null'] }
+        valueNumber: { type: [number, 'null'] }
+        unit: { type: [string, 'null'] }
+
+    ProductDetail:
+      allOf:
+        - $ref: '#/components/schemas/ProductSummary'
+        - type: object
+          properties:
+            description: { type: string }
+            recommendedFor: { type: array, items: { type: string } }
+            notRecommendedFor: { type: array, items: { type: string } }
+            color: { type: string }
+            weightKg: { type: number }
+            dimensionsCm: { type: object, properties: { width: { type: number }, height: { type: number }, depth: { type: number } } }
+            warrantyMonths: { type: integer }
+            returnDays: { type: integer }
+            launchDate: { type: string, format: date }
+            specs: { type: array, items: { $ref: '#/components/schemas/Spec' } }
+            alternatives:
+              type: array
+              description: Relations alternative_to, solo activos con stock
+              items: { $ref: '#/components/schemas/ProductSummary' }
+            accessories:
+              type: array
+              items: { $ref: '#/components/schemas/ProductSummary' }
+            priceUpdatedAt: { type: string, format: date-time }
+
+    CartLine:
+      type: object
+      required: [product, quantity, unitPrice, lineTotal]
+      properties:
+        product: { $ref: '#/components/schemas/ProductSummary' }
+        quantity: { type: integer }
+        unitPrice: { $ref: '#/components/schemas/Money' }
+        lineTotal: { $ref: '#/components/schemas/Money' }
+        issue:
+          type: [string, 'null']
+          enum: [null, INSUFFICIENT_STOCK, OUT_OF_STOCK, PRODUCT_INACTIVE, INSUFFICIENT_STOCK_AT_WAREHOUSE]
+        pickupAlternatives:
+          type: array
+          description: Solo en retiro con issue INSUFFICIENT_STOCK_AT_WAREHOUSE; sucursales con stock suficiente para la línea
+          items: { $ref: '#/components/schemas/Warehouse' }
+
+    Cart:
+      type: object
+      required: [lines, itemCount, subtotal, currency]
+      properties:
+        lines: { type: array, items: { $ref: '#/components/schemas/CartLine' } }
+        itemCount: { type: integer }
+        subtotal: { $ref: '#/components/schemas/Money' }
+        currency: { type: string, const: USD }
+
+    Customer:
+      type: object
+      required: [fullName, email, phone]
+      properties:
+        fullName: { type: string, minLength: 2, maxLength: 120 }
+        email: { type: string, format: email }
+        phone: { type: string, minLength: 6, maxLength: 30 }
+
+    Fulfillment:
+      type: object
+      required: [method]
+      description: SHIPPING requiere shippingAddress; PICKUP requiere pickupWarehouseId (validado en el backend)
+      properties:
+        method: { type: string, enum: [SHIPPING, PICKUP] }
+        shippingAddress:
+          type: object
+          description: Requerido si method = SHIPPING
+          properties:
+            street: { type: string, minLength: 3 }
+            city: { type: string }
+            department: { type: string }
+            notes: { type: string }
+        pickupWarehouseId:
+          type: string
+          description: Sucursal elegida por el usuario; todo el stock de la orden sale de ella
+
+    CheckoutRequest:
+      type: object
+      required: [customer, fulfillment]
+      properties:
+        customer: { $ref: '#/components/schemas/Customer' }
+        fulfillment: { $ref: '#/components/schemas/Fulfillment' }
+
+    CheckoutPreview:
+      type: object
+      required: [previewId, lines, subtotal, shippingCost, total, canConfirm, expiresAt]
+      properties:
+        previewId: { type: string, format: uuid }
+        lines: { type: array, items: { $ref: '#/components/schemas/CartLine' } }
+        subtotal: { $ref: '#/components/schemas/Money' }
+        shippingCost: { type: number, const: 0 }
+        total: { $ref: '#/components/schemas/Money' }
+        currency: { type: string, const: USD }
+        customer: { $ref: '#/components/schemas/Customer' }
+        fulfillment: { $ref: '#/components/schemas/Fulfillment' }
+        canConfirm: { type: boolean, description: false si alguna línea tiene issue }
+        paymentNote: { type: string, example: Pago simulado. No se solicitan datos de tarjeta. }
+        expiresAt: { type: string, format: date-time }
+
+    OrderSummary:
+      type: object
+      required: [orderNumber, createdAt, total, itemCount, status]
+      properties:
+        orderNumber: { type: string, example: MN-000123 }
+        createdAt: { type: string, format: date-time }
+        status: { type: string, enum: [CONFIRMED] }
+        total: { $ref: '#/components/schemas/Money' }
+        itemCount: { type: integer }
+        fulfillmentMethod: { type: string, enum: [SHIPPING, PICKUP] }
+
+    Order:
+      allOf:
+        - $ref: '#/components/schemas/OrderSummary'
+        - type: object
+          properties:
+            customer: { $ref: '#/components/schemas/Customer' }
+            fulfillment: { $ref: '#/components/schemas/Fulfillment' }
+            subtotal: { $ref: '#/components/schemas/Money' }
+            shippingCost: { type: number }
+            currency: { type: string }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  productId: { type: string }
+                  sku: { type: string }
+                  productName: { type: string }
+                  unitPrice: { $ref: '#/components/schemas/Money' }
+                  quantity: { type: integer }
+                  lineTotal: { $ref: '#/components/schemas/Money' }
+                  allocations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        warehouseId: { type: string }
+                        warehouseName: { type: string }
+                        quantity: { type: integer }
+
+    ChatMessage:
+      type: object
+      required: [messageId, role, createdAt]
+      properties:
+        messageId: { type: string, format: uuid }
+        role: { type: string, enum: [user, assistant] }
+        text: { type: string }
+        inputMode: { type: string, enum: [text, voice] }
+        reply: { $ref: '#/components/schemas/AssistantReply' }
+        createdAt: { type: string, format: date-time }
+
+    Comparison:
+      type: object
+      description: Construida por compare_products desde la base, no por el modelo
+      properties:
+        productIds: { type: array, items: { type: string } }
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              attribute: { type: string }
+              values:
+                type: array
+                description: Mismo orden que productIds; null = sin dato
+                items: { type: [string, 'null'] }
+
+    AssistantReply:
+      type: object
+      required: [runId, message, products, degraded]
+      properties:
+        runId: { type: string, format: uuid }
+        message: { type: string, description: Texto del asistente (ya pasado por guardrail de salida) }
+        products:
+          type: array
+          description: Tarjetas armadas por el backend a partir de productIds del structured output
+          items: { $ref: '#/components/schemas/ProductSummary' }
+        clarificationQuestion: { type: [string, 'null'] }
+        comparison: { oneOf: [ { $ref: '#/components/schemas/Comparison' }, { type: 'null' } ] }
+        cartChanged: { type: boolean, description: true si el agente ejecutó add_to_cart en este turno }
+        cart: { $ref: '#/components/schemas/Cart' }
+        degraded: { type: boolean, description: true si el LLM no estuvo disponible }
+
+    AgentRun:
+      type: object
+      properties:
+        runId: { type: string, format: uuid }
+        conversationId: { type: string, format: uuid }
+        model: { type: string }
+        status: { type: string, enum: [completed, degraded, failed] }
+        stopReason: { type: string, enum: [final_answer, max_steps, repeated_tool_call, timeout, unrecoverable_error] }
+        inputTokens: { type: integer }
+        outputTokens: { type: integer }
+        latencyMs: { type: integer }
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              stepNo: { type: integer }
+              kind: { type: string, enum: [llm, tool, guardrail, retry, fallback] }
+              toolName: { type: [string, 'null'] }
+              args: { type: [object, 'null'] }
+              resultSummary: { type: [string, 'null'] }
+              latencyMs: { type: integer }
+              error: { type: [string, 'null'] }

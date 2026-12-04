@@ -1,0 +1,75 @@
+# MercaNova — ejecución local (RNF-01/02).
+#   cp .env.example .env   # opcional: sin .env arranca con valores por defecto y sin LLM (modo degradado)
+#   docker compose up --build
+#   UI: http://localhost:8080   API: http://localhost:5000/api/health
+# Variante con modelo local: LLM_PROVIDER=ollama en .env y  docker compose --profile ollama up --build
+name: mercanova
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg18
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mercanova}
+      POSTGRES_USER: ${POSTGRES_USER:-mercanova}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+    volumes:
+      # Postgres 18 usa /var/lib/postgresql (ya no /var/lib/postgresql/data).
+      - pgdata:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: "Host=db;Port=5432;Database=${POSTGRES_DB:-mercanova};Username=${POSTGRES_USER:-mercanova};Password=${POSTGRES_PASSWORD:-change-me-local-only};GSS Encryption Mode=Disable"
+      Dataset__Path: /data/MercaNova_dataset_obligatorio_2.xlsx
+      Llm__Provider: ${LLM_PROVIDER:-gemini}
+      Llm__Temperature: ${LLM_TEMPERATURE:-0.2}
+      Llm__MaxRetries: ${LLM_MAX_RETRIES:-2}
+      Llm__TimeoutSeconds: ${LLM_TIMEOUT_SECONDS:-30}
+      Gemini__ApiKey: ${GEMINI_API_KEY:-}
+      Gemini__ChatModel: ${GEMINI_CHAT_MODEL:-gemini-4-hydrogen}
+      Gemini__FallbackChatModel: ${GEMINI_FALLBACK_CHAT_MODEL:-gemini-3.5-flash-lite}
+      Gemini__EmbeddingModel: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-2}
+      Gemini__EmbeddingDimensions: ${GEMINI_EMBEDDING_DIMENSIONS:-768}
+      Gemini__TranscriptionModel: ${GEMINI_TRANSCRIPTION_MODEL:-gemini-3.5-transcribe}
+      Ollama__BaseUrl: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      Ollama__ChatModel: ${OLLAMA_CHAT_MODEL:-llama3.1}
+      Ollama__FallbackChatModel: ${OLLAMA_FALLBACK_CHAT_MODEL:-}
+      Ollama__EmbeddingModel: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      Agent__MaxSteps: ${AGENT_MAX_STEPS:-6}
+      Agent__TurnTimeoutSeconds: ${AGENT_TURN_TIMEOUT_SECONDS:-45}
+      Agent__HistoryMessages: ${AGENT_HISTORY_MESSAGES:-12}
+    volumes:
+      - ./data:/data:ro
+    ports:
+      - "127.0.0.1:${API_PORT:-5000}:8080"
+    extra_hosts:
+      # Permite OLLAMA_BASE_URL=http://host.docker.internal:11434 (Ollama instalado en el host).
+      - "host.docker.internal:host-gateway"
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - api
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+
+  ollama:
+    image: ollama/ollama:0.40.20
+    profiles: ["ollama"]
+    volumes:
+      - ollama:/root/.ollama
+
+volumes:
+  pgdata:
+  ollama:

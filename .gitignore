@@ -1,0 +1,44 @@
+# --- Secrets / local config (repo público: nunca versionar) ---
+.env
+.env.*
+!.env.example
+*.pfx
+*.key
+appsettings.*.local.json
+backend/**/appsettings.Development.local.json
+
+# --- .NET ---
+**/bin/
+**/obj/
+*.user
+*.suo
+*.rsuser
+.vs/
+TestResults/
+*.trx
+coverage*.xml
+coverage*.json
+
+# --- Node / Angular ---
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+frontend/coverage/
+npm-debug.log*
+
+# --- Evals: reportes de corridas locales (los reportes a entregar se copian a evals/reports/) ---
+evals/runs/
+
+# --- IDE / OS ---
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- Claude Code: settings personales (las skills del proyecto sí se versionan) ---
+.claude/settings.local.json
+
+# --- Material del curso (presentaciones de clase, no se redistribuye) ---
+docs/clases/

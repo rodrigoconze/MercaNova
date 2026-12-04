@@ -1,0 +1,24 @@
+<Project>
+  <!-- Central Package Management: versiones fijadas para todo backend/.
+       Verificadas en nuget.org el 03/12/2026. Paquetes de EF/Npgsql/ASP.NET en la línea 10.x (.NET 10 LTS). -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup Label="Datos">
+    <PackageVersion Include="Npgsql" Version="10.0.4" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
+    <PackageVersion Include="Pgvector.EntityFrameworkCore" Version="0.3.0" />
+    <PackageVersion Include="ClosedXML" Version="0.105.1" />
+  </ItemGroup>
+  <ItemGroup Label="IA">
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="11.0.1" />
+    <PackageVersion Include="Google.GenAI" Version="2.3.0" />
+    <PackageVersion Include="OllamaSharp" Version="5.5.2" />
+  </ItemGroup>
+  <ItemGroup Label="Tests">
+    <PackageVersion Include="xunit.v3" Version="4.0.3" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+  </ItemGroup>
+</Project>
