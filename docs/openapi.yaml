@@ -56,8 +56,11 @@ paths:
       tags: [Catalog]
       summary: Listado y búsqueda de productos
       description: |
-        `q` usa búsqueda semántica si hay embeddings y LLM disponibles; si no, full-text (header X-Search-Mode indica cuál se usó).
-        Nunca incluye productos inactivos (decisión P4).
+        `q` usa búsqueda semántica si hay embeddings y LLM disponibles; si no, full-text sobre nombre y descripciones
+        (en inglés, como el dataset) o un fragmento del nombre o la marca. El header X-Search-Mode indica cuál se usó.
+        Los filtros se aplican en SQL sobre el precio y el stock actuales. Nunca incluye productos inactivos.
+        Orden `relevance` (por defecto): con `q`, por relevancia de la búsqueda; sin `q`, primero los que tienen stock
+        y después los mejor calificados. Todos los órdenes desempatan por productId, así la paginación es estable.
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - { name: q, in: query, schema: { type: string, maxLength: 200 } }
@@ -77,13 +80,17 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProductPage' }
-        '400': { $ref: '#/components/responses/Problem' }
+        '400':
+          description: VALIDATION_ERROR, con `errors` por parámetro (rango de precios, sort, page, pageSize, largo de q)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /products/{productId}:
     get:
       tags: [Catalog]
       summary: Detalle de producto (specs, precio y stock actuales, alternativas)
-      description: Un producto inactivo responde 404 PRODUCT_NOT_FOUND (decisión P4).
+      description: Un producto inactivo responde 404 PRODUCT_NOT_FOUND, como si no existiera.
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - $ref: '#/components/parameters/ProductId'
@@ -93,7 +100,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProductDetail' }
-        '404': { $ref: '#/components/responses/Problem' }
+        '404':
+          description: PRODUCT_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /warehouses:
     get:
@@ -551,7 +562,9 @@ components:
         name: { type: string }
         brand: { type: string }
         category: { type: string }
-        subcategory: { type: string }
+        subcategory:
+          type: [string, 'null']
+          description: En auriculares es el valor de la spec Form Factor (la subcategoría del dataset la contradice); null si no hay dato
         shortDescription: { type: string }
         keyFeatures: { type: array, items: { type: string } }
         imageUrl: { type: string }
@@ -592,17 +605,18 @@ components:
             notRecommendedFor: { type: array, items: { type: string } }
             color: { type: string }
             weightKg: { type: number }
-            dimensionsCm: { type: object, properties: { width: { type: number }, height: { type: number }, depth: { type: number } } }
+            dimensionsCm: { type: [object, 'null'], properties: { width: { type: number }, height: { type: number }, depth: { type: number } } }
             warrantyMonths: { type: integer }
             returnDays: { type: integer }
             launchDate: { type: string, format: date }
             specs: { type: array, items: { $ref: '#/components/schemas/Spec' } }
             alternatives:
               type: array
-              description: Relations alternative_to, solo activos con stock
+              description: Relations alternative_to, solo activos con stock, de mayor a menor fuerza (hasta 4)
               items: { $ref: '#/components/schemas/ProductSummary' }
             accessories:
               type: array
+              description: Relations accessory_for del producto (el relacionado es su accesorio), solo activos, de mayor a menor fuerza (hasta 4)
               items: { $ref: '#/components/schemas/ProductSummary' }
             priceUpdatedAt: { type: string, format: date-time }
 

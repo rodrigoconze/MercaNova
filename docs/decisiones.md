@@ -8,7 +8,7 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 |---|---|---|
 | Productos inactivos | Se importan pero no se muestran, no se buscan, no se recomiendan y no se venden. Se interpreta el catálogo como "catálogo vendible". | D7 |
 | Disponibilidad | Se muestra el stock total entre depósitos. El envío asigna depósitos automáticamente; en el retiro el usuario elige la sucursal y todo sale de ella. Envío y retiro no tienen costo. | D13 |
-| Auriculares | El tipo y la conectividad se toman de las specs (`Form Factor`, `Wireless`), no de `subcategory`, que contradice a las specs en 22 de los 30 auriculares. No se deducen datos que el dataset no tiene (por ejemplo, "in-ear" o la comodidad). | D4, D5 |
+| Auriculares | El tipo y la conectividad se toman de las specs (`Form Factor`, `Wireless`), no de `subcategory`, que contradice a las specs en 22 de los 30 auriculares. En las tarjetas, el tipo de auricular se muestra desde `Form Factor`. No se deducen datos que el dataset no tiene (por ejemplo, "in-ear" o la comodidad). | D4, D5 |
 | Specs vacías | Se muestran como "sin dato", nunca como "No". | D5, D8 |
 | Checkout | Nombre, email, teléfono, envío o retiro y dirección. Pago simulado, sin campos de tarjeta. | D13, D17 |
 | Voz | La transcripción queda en el input para que el usuario la revise antes de enviarla. | D14 |
@@ -47,7 +47,7 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 - **Decisión:** (c). El modelo extrae los filtros como argumentos tipados de la tool `search_products` y escribe la consulta en inglés. El backend aplica primero los filtros (producto activo, categoría, precio actual, stock, specs) y después ordena por similitud coseno.
 - **Justificación:** el presupuesto y el stock no pueden depender de un "parecido semántico": recomendar algo sin stock o fuera de presupuesto es justamente el error a evitar. Escribir la consulta en inglés resuelve la diferencia de idioma.
 - **Por qué no (d):** costo, latencia y ruido en cada turno, y el precio quedaría congelado dentro del prompt.
-- **Trade-offs:** si el modelo elige mal un filtro, puede dejar afuera resultados. Si no hay resultados, la tool lo informa y sugiere relajar los filtros. Los evals miden la precisión de los filtros. Sin LLM, el buscador del catálogo usa la búsqueda de texto completo de PostgreSQL con los mismos filtros.
+- **Trade-offs:** si el modelo elige mal un filtro, puede dejar afuera resultados. Si no hay resultados, la tool lo informa y sugiere relajar los filtros. Los evals miden la precisión de los filtros. Sin LLM, el buscador del catálogo usa la búsqueda de texto completo de PostgreSQL (configuración `english`, sobre nombre y descripciones) con los mismos filtros, y además acepta un fragmento del nombre o la marca, para que funcionen modelos parciales. Esa búsqueda no entiende español ni sinónimos (por ejemplo, "noise cancelling" no encuentra productos descritos como "ANC"): es justamente lo que resuelve la búsqueda semántica.
 
 ### D5. Documento por producto (chunking)
 - **Problema:** qué se indexa y con qué granularidad.
@@ -160,6 +160,7 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 - **Normalización:**
   - El dataset escribe `None` en `value_text` para 37 specs sin valor (`Water Resistance`, `Backlight`). Se guardan como nulas, es decir "sin dato".
   - Las listas separadas por `;` (`recommended_for`, `key_features`, `tags`) se guardan como arrays.
+  - En las relaciones, (`product_id`, `related_product_id`, tipo) significa que el producto relacionado es la alternativa o el accesorio del producto. Con `accessory_for`, la lectura inversa daría pares sin sentido (un monitor como accesorio de una webcam), mientras que esta da, por ejemplo, el SSD, la webcam y el mouse como accesorios de una notebook. El detalle muestra hasta 4 de cada tipo, solo activos, y en las alternativas solo los que tienen stock.
   - Las fechas no indican zona horaria y se asumen en UTC.
 - **Escritura:** se lee y valida todo antes de escribir, y la carga va en una única transacción. Si algo falla, no queda una importación a medias.
 - **Estado de inventario:** al importar se respeta `inventory_status` tal como viene, aunque no es una función exacta del stock (hay filas "In stock" con 1 a 3 unidades). Después de una compra se recalcula con una regla propia: 0 unidades = "Out of stock", de 1 a 3 = "Low stock" y más de 3 = "In stock".
