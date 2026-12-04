@@ -1,4 +1,6 @@
+using MercaNova.Api.Cart;
 using MercaNova.Api.Catalog;
+using MercaNova.Api.Checkout;
 using MercaNova.Api.Common;
 using MercaNova.Api.Configuration;
 using MercaNova.Api.Importer;
@@ -30,12 +32,27 @@ var connectionString = builder.Configuration.GetConnectionString("Default")
 builder.Services.AddPersistenceModule(connectionString);
 builder.Services.AddImporterModule(builder.Configuration);
 builder.Services.AddCatalogModule();
+builder.Services.AddCartModule();
+builder.Services.AddCheckoutModule();
+
+// Un body mal formado responde 400 en todos los entornos. En Development Minimal APIs lanza una
+// excepción por defecto, que terminaría en un 500.
+builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = false);
 
 // Errores como application/problem+json (RFC 9457), con traceId.
 builder.Services.AddProblemDetails(options =>
 {
     options.CustomizeProblemDetails = context =>
+    {
         context.ProblemDetails.Extensions["traceId"] = context.HttpContext.TraceIdentifier;
+        // Los 400 que genera el framework (JSON mal formado, tipos inválidos) no traen code: el frontend
+        // los trata igual que cualquier error de validación.
+        if (context.ProblemDetails.Status == StatusCodes.Status400BadRequest
+            && !context.ProblemDetails.Extensions.ContainsKey("code"))
+        {
+            context.ProblemDetails.Extensions["code"] = ErrorCodes.ValidationError;
+        }
+    };
 });
 
 var app = builder.Build();
@@ -51,6 +68,8 @@ app.MapHealthEndpoints();
 // Todas las rutas de negocio exigen X-Session-Id (D12); /api/health queda afuera.
 var api = app.MapGroup("/api").RequireSession();
 api.MapCatalogEndpoints();
+api.MapCartEndpoints();
+api.MapCheckoutEndpoints();
 
 app.Run();
 

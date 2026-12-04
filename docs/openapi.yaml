@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MercaNova API
-  version: 0.2.0-draft
+  version: 0.3.0-draft
   description: |
     Contrato de la API de MercaNova.
     - Todas las rutas salvo /api/health requieren el header X-Session-Id (UUID generado por el frontend).
@@ -135,6 +135,7 @@ paths:
     post:
       tags: [Cart]
       summary: Agregar producto (suma a la cantidad existente)
+      description: La cantidad resultante de la línea tiene que estar entre 1 y 10 y no superar el stock total disponible.
       parameters: [ { $ref: '#/components/parameters/SessionId' } ]
       requestBody:
         required: true
@@ -152,13 +153,21 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Cart' }
-        '404': { $ref: '#/components/responses/Problem' }
-        '409':
-          description: INSUFFICIENT_STOCK | OUT_OF_STOCK (un inactivo responde 404)
+        '404':
+          description: PRODUCT_NOT_FOUND (también si el producto está inactivo)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
-        '422': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: INSUFFICIENT_STOCK | OUT_OF_STOCK
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: VALIDATION_ERROR (cantidad fuera de 1..10, también sumando lo que ya había en el carrito)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /cart/items/{productId}:
     patch:
@@ -182,11 +191,24 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Cart' }
-        '404': { $ref: '#/components/responses/Problem' }
-        '409': { $ref: '#/components/responses/Problem' }
+        '404':
+          description: PRODUCT_NOT_FOUND (inexistente o inactivo; un inactivo solo se puede quitar) | CART_ITEM_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: INSUFFICIENT_STOCK | OUT_OF_STOCK
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: VALIDATION_ERROR (cantidad fuera de 1..10)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
     delete:
       tags: [Cart]
-      summary: Quitar producto
+      summary: Quitar producto (también si pasó a inactivo)
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - $ref: '#/components/parameters/ProductId'
@@ -196,7 +218,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Cart' }
-        '404': { $ref: '#/components/responses/Problem' }
+        '404':
+          description: CART_ITEM_NOT_FOUND
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /checkout/preview:
     post:
@@ -220,15 +246,21 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
-        '422': { $ref: '#/components/responses/Problem' }
+        '422':
+          description: VALIDATION_ERROR, con `errors` por ruta de campo (p. ej. `customer.email`, `fulfillment.pickupWarehouseId` si la sucursal no existe o no admite retiro)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /orders:
     post:
       tags: [Orders]
       summary: Confirmar compra ficticia
       description: |
-        Requiere confirmación explícita (`confirm: true`) y un previewId vigente de la misma sesión.
-        En una transacción: bloquea inventario, revalida contra el preview, asigna depósitos, descuenta stock, crea la orden y vacía el carrito.
+        Requiere confirmación explícita (`confirm: true`) y un previewId vigente, sin usar y con `canConfirm: true`, de la misma sesión.
+        En una transacción: bloquea el preview, el carrito y el inventario (en orden product_id, warehouse_id), revalida contra el preview,
+        asigna depósitos, descuenta stock, crea la orden, marca el preview como usado y vacía el carrito.
+        Repetir la misma Idempotency-Key en la misma sesión devuelve la orden ya creada.
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - name: Idempotency-Key
@@ -248,23 +280,34 @@ paths:
       responses:
         '201':
           description: Orden creada (o la misma orden si se repite la Idempotency-Key)
+          headers:
+            Location: { schema: { type: string, example: /api/orders/MN-000123 } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
         '400':
-          description: CONFIRMATION_REQUIRED
+          description: CONFIRMATION_REQUIRED (confirm ausente o distinto de true) | VALIDATION_ERROR (Idempotency-Key ausente o inválida)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
+        '404':
+          description: PREVIEW_NOT_FOUND (inexistente o de otra sesión)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '409':
-          description: PREVIEW_EXPIRED | PREVIEW_USED | CART_CHANGED | PRICE_CHANGED | INSUFFICIENT_STOCK | INSUFFICIENT_STOCK_AT_WAREHOUSE
+          description: PREVIEW_EXPIRED | PREVIEW_USED | PREVIEW_NOT_CONFIRMABLE | CART_CHANGED | PRICE_CHANGED | PRODUCT_INACTIVE | INSUFFICIENT_STOCK | INSUFFICIENT_STOCK_AT_WAREHOUSE
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: VALIDATION_ERROR (falta previewId, o la Idempotency-Key ya se usó en otra sesión)
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
     get:
       tags: [Orders]
-      summary: Historial de órdenes de la sesión
+      summary: Historial de órdenes de la sesión (más recientes primero)
       parameters: [ { $ref: '#/components/parameters/SessionId' } ]
       responses:
         '200':
@@ -288,7 +331,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
-        '404': { $ref: '#/components/responses/Problem' }
+        '404':
+          description: ORDER_NOT_FOUND (inexistente o de otra sesión)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /conversations:
     post:
@@ -443,7 +490,7 @@ components:
         code:
           type: string
           description: Código estable para el frontend
-          examples: [PRODUCT_NOT_FOUND, PRODUCT_INACTIVE, INSUFFICIENT_STOCK, CART_EMPTY, CONFIRMATION_REQUIRED, PREVIEW_EXPIRED, PRICE_CHANGED, VALIDATION_ERROR, RATE_LIMITED]
+          examples: [PRODUCT_NOT_FOUND, PRODUCT_INACTIVE, INSUFFICIENT_STOCK, CART_EMPTY, CART_ITEM_NOT_FOUND, CONFIRMATION_REQUIRED, PREVIEW_NOT_FOUND, PREVIEW_EXPIRED, PREVIEW_NOT_CONFIRMABLE, PRICE_CHANGED, ORDER_NOT_FOUND, VALIDATION_ERROR, RATE_LIMITED]
         errors:
           type: object
           additionalProperties: { type: array, items: { type: string } }
@@ -483,7 +530,7 @@ components:
       required: [availableQty, status]
       properties:
         availableQty: { type: integer, minimum: 0, description: Suma de available_qty de los 5 depósitos }
-        status: { type: string, enum: [in_stock, low_stock, out_of_stock] }
+        status: { type: string, enum: [in_stock, low_stock, out_of_stock], description: 'Según el total: 0 = out_of_stock, 1 a 3 = low_stock, más = in_stock' }
 
     Warehouse:
       type: object
@@ -572,7 +619,7 @@ components:
           enum: [null, INSUFFICIENT_STOCK, OUT_OF_STOCK, PRODUCT_INACTIVE, INSUFFICIENT_STOCK_AT_WAREHOUSE]
         pickupAlternatives:
           type: array
-          description: Solo en retiro con issue INSUFFICIENT_STOCK_AT_WAREHOUSE; sucursales con stock suficiente para la línea
+          description: Siempre presente (vacío en el carrito). En retiro con issue INSUFFICIENT_STOCK_AT_WAREHOUSE, sucursales con stock suficiente para la línea
           items: { $ref: '#/components/schemas/Warehouse' }
 
     Cart:
@@ -589,8 +636,8 @@ components:
       required: [fullName, email, phone]
       properties:
         fullName: { type: string, minLength: 2, maxLength: 120 }
-        email: { type: string, format: email }
-        phone: { type: string, minLength: 6, maxLength: 30 }
+        email: { type: string, format: email, maxLength: 254 }
+        phone: { type: string, minLength: 6, maxLength: 30, description: 'Al menos 6 dígitos; se admiten espacios, +, - y paréntesis' }
 
     Fulfillment:
       type: object
@@ -602,10 +649,10 @@ components:
           type: object
           description: Requerido si method = SHIPPING
           properties:
-            street: { type: string, minLength: 3 }
-            city: { type: string }
-            department: { type: string }
-            notes: { type: string }
+            street: { type: string, minLength: 3, maxLength: 200 }
+            city: { type: string, maxLength: 100 }
+            department: { type: string, maxLength: 100 }
+            notes: { type: string, maxLength: 500 }
         pickupWarehouseId:
           type: string
           description: Sucursal elegida por el usuario; todo el stock de la orden sale de ella

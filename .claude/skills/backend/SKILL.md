@@ -43,9 +43,9 @@ Patrón de referencia: `Observability/HealthEndpoints.cs`.
 
 | Status | Codes (según `openapi.yaml`) |
 |---|---|
-| 400 | `VALIDATION_ERROR` en query params (+ `errors` por campo); `CONFIRMATION_REQUIRED` en `POST /orders` |
-| 404 | `PRODUCT_NOT_FOUND`. **Un producto inactivo responde 404**, como si no existiera |
-| 409 | `INSUFFICIENT_STOCK`, `OUT_OF_STOCK`, `CART_EMPTY`, `PREVIEW_EXPIRED`, `PREVIEW_USED`, `CART_CHANGED`, `PRICE_CHANGED`, `INSUFFICIENT_STOCK_AT_WAREHOUSE` |
+| 400 | `VALIDATION_ERROR` en query params, headers (`X-Session-Id`, `Idempotency-Key`) y JSON mal formado (+ `errors` por campo); `CONFIRMATION_REQUIRED` en `POST /orders` |
+| 404 | `PRODUCT_NOT_FOUND` (**un producto inactivo responde 404**, como si no existiera), `CART_ITEM_NOT_FOUND`, `PREVIEW_NOT_FOUND`, `ORDER_NOT_FOUND`. Un recurso de otra sesión también responde 404 |
+| 409 | `INSUFFICIENT_STOCK`, `OUT_OF_STOCK`, `CART_EMPTY`, `PREVIEW_EXPIRED`, `PREVIEW_USED`, `PREVIEW_NOT_CONFIRMABLE`, `CART_CHANGED`, `PRICE_CHANGED`, `PRODUCT_INACTIVE` (al confirmar), `INSUFFICIENT_STOCK_AT_WAREHOUSE` |
 | 413 / 415 | audio demasiado grande / formato no admitido |
 | 422 | `VALIDATION_ERROR` en el body; `EMPTY_TRANSCRIPTION` |
 | 429 | `RATE_LIMITED` |

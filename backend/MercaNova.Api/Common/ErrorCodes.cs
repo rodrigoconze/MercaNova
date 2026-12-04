@@ -13,6 +13,10 @@ public static class ErrorCodes
     public const string InsufficientStock = "INSUFFICIENT_STOCK";
     public const string OutOfStock = "OUT_OF_STOCK";
     public const string CartEmpty = "CART_EMPTY";
+    public const string CartItemNotFound = "CART_ITEM_NOT_FOUND";
+    public const string PreviewNotFound = "PREVIEW_NOT_FOUND";
+    public const string PreviewNotConfirmable = "PREVIEW_NOT_CONFIRMABLE";
+    public const string OrderNotFound = "ORDER_NOT_FOUND";
     public const string PreviewExpired = "PREVIEW_EXPIRED";
     public const string PreviewUsed = "PREVIEW_USED";
     public const string CartChanged = "CART_CHANGED";
