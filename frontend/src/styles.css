@@ -1,1 +1,25 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+
+/* Tokens del proyecto (D19): se usan como bg-brand-600, text-stock-low, etc. */
+@theme {
+  --color-brand-50: #eef3ff;
+  --color-brand-100: #dbe5ff;
+  --color-brand-600: #2f54c8;
+  --color-brand-700: #2443a6;
+  --color-brand-900: #1f2a44;
+
+  --color-stock-in: #1a7f37;
+  --color-stock-in-bg: #dafbe1;
+  --color-stock-low: #9a6700;
+  --color-stock-low-bg: #fff8c5;
+  --color-stock-out: #cf222e;
+  --color-stock-out-bg: #ffebe9;
+}
+
+@layer base {
+  body {
+    background-color: var(--color-slate-50);
+    color: var(--color-slate-900);
+    -webkit-font-smoothing: antialiased;
+  }
+}

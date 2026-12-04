@@ -1,0 +1,249 @@
+<h1 class="mb-4 text-2xl font-bold">Finalizar compra</h1>
+
+<app-error-alert [error]="error()" />
+
+@if (!cartLoaded()) {
+  <app-spinner label="Cargando carrito…" />
+} @else if (cartEmpty() && step() === 'form') {
+  <div class="mt-4 rounded-lg border border-dashed border-slate-300 p-8 text-center">
+    <p class="mb-4 text-slate-600">Tu carrito está vacío.</p>
+    <div class="flex justify-center gap-3">
+      <a appButton routerLink="/">Ver el catálogo</a>
+      <a appButton variant="secondary" routerLink="/orders">Mis órdenes</a>
+    </div>
+  </div>
+} @else if (step() === 'form') {
+  <form [formGroup]="form" (ngSubmit)="submit()" class="mt-4 grid max-w-2xl gap-6" novalidate>
+    <fieldset class="grid gap-3 rounded-lg border border-slate-200 bg-white p-4">
+      <legend class="px-1 font-semibold">Tus datos</legend>
+      <label class="flex flex-col gap-1 text-sm">
+        Nombre y apellido
+        <input
+          formControlName="fullName"
+          autocomplete="name"
+          class="rounded-md border border-slate-300 px-3 py-2"
+        />
+        @if (fieldError('fullName'); as e) {
+          <span class="text-stock-out">{{ e }}</span>
+        }
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        Email
+        <input
+          formControlName="email"
+          type="email"
+          autocomplete="email"
+          class="rounded-md border border-slate-300 px-3 py-2"
+        />
+        @if (fieldError('email'); as e) {
+          <span class="text-stock-out">{{ e }}</span>
+        }
+      </label>
+      <label class="flex flex-col gap-1 text-sm">
+        Teléfono
+        <input
+          formControlName="phone"
+          type="tel"
+          autocomplete="tel"
+          class="rounded-md border border-slate-300 px-3 py-2"
+        />
+        @if (fieldError('phone'); as e) {
+          <span class="text-stock-out">{{ e }}</span>
+        }
+      </label>
+    </fieldset>
+
+    <fieldset class="grid gap-3 rounded-lg border border-slate-200 bg-white p-4">
+      <legend class="px-1 font-semibold">Entrega (sin costo)</legend>
+      <div class="flex flex-wrap gap-6 text-sm">
+        <label class="flex items-center gap-2">
+          <input type="radio" formControlName="method" value="SHIPPING" class="size-4" />
+          Envío a domicilio
+        </label>
+        <label class="flex items-center gap-2">
+          <input type="radio" formControlName="method" value="PICKUP" class="size-4" />
+          Retiro en sucursal
+        </label>
+      </div>
+
+      @if (isPickup()) {
+        <label class="flex flex-col gap-1 text-sm">
+          Sucursal
+          <select
+            formControlName="pickupWarehouseId"
+            class="rounded-md border border-slate-300 px-3 py-2"
+          >
+            <option value="" disabled>Elegí una sucursal</option>
+            @for (w of pickupWarehouses(); track w.warehouseId) {
+              <option [value]="w.warehouseId">{{ w.name }} ({{ w.city }})</option>
+            }
+          </select>
+          @if (fieldError('pickupWarehouseId'); as e) {
+            <span class="text-stock-out">{{ e }}</span>
+          }
+        </label>
+        <p class="text-xs text-slate-500">Todo el pedido sale de la sucursal elegida.</p>
+      } @else {
+        <label class="flex flex-col gap-1 text-sm">
+          Dirección
+          <input
+            formControlName="street"
+            autocomplete="street-address"
+            class="rounded-md border border-slate-300 px-3 py-2"
+          />
+          @if (fieldError('street'); as e) {
+            <span class="text-stock-out">{{ e }}</span>
+          }
+        </label>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="flex flex-col gap-1 text-sm">
+            Ciudad (opcional)
+            <input
+              formControlName="city"
+              autocomplete="address-level2"
+              class="rounded-md border border-slate-300 px-3 py-2"
+            />
+            @if (fieldError('city'); as e) {
+              <span class="text-stock-out">{{ e }}</span>
+            }
+          </label>
+          <label class="flex flex-col gap-1 text-sm">
+            Departamento (opcional)
+            <input
+              formControlName="department"
+              autocomplete="address-level1"
+              class="rounded-md border border-slate-300 px-3 py-2"
+            />
+            @if (fieldError('department'); as e) {
+              <span class="text-stock-out">{{ e }}</span>
+            }
+          </label>
+        </div>
+        <label class="flex flex-col gap-1 text-sm">
+          Notas para la entrega (opcional)
+          <textarea
+            formControlName="notes"
+            rows="2"
+            class="rounded-md border border-slate-300 px-3 py-2"
+          ></textarea>
+          @if (fieldError('notes'); as e) {
+            <span class="text-stock-out">{{ e }}</span>
+          }
+        </label>
+      }
+    </fieldset>
+
+    <p class="text-sm text-slate-600">Pago simulado: no se solicitan datos de tarjeta.</p>
+
+    <div class="flex gap-3">
+      <button appButton type="submit" [disabled]="loadingPreview()">
+        {{ loadingPreview() ? 'Calculando…' : 'Revisar la compra' }}
+      </button>
+      <a appButton variant="secondary" routerLink="/cart">Volver al carrito</a>
+    </div>
+  </form>
+} @else if (preview(); as pv) {
+  <section class="mt-4 grid gap-6 lg:grid-cols-3" aria-labelledby="review-title">
+    <div class="lg:col-span-2">
+      <h2 id="review-title" class="mb-3 text-lg font-semibold">Revisá tu compra</h2>
+      @if (loadingPreview()) {
+        <app-spinner label="Actualizando el resumen…" />
+      }
+      <ul class="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+        @for (line of pv.lines; track lineKey(line)) {
+          <li class="p-4">
+            <div class="flex flex-wrap justify-between gap-2">
+              <p class="font-medium">{{ line.product.name }}</p>
+              <p class="font-semibold">{{ line.lineTotal | currency: 'USD' }}</p>
+            </div>
+            <p class="text-sm text-slate-600">
+              {{ line.quantity }} × {{ line.unitPrice | currency: 'USD' }}
+            </p>
+            @if (issueText(line); as text) {
+              <p class="mt-1 text-sm font-medium text-stock-out">{{ text }}</p>
+            }
+            @if (line.pickupAlternatives?.length) {
+              <div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                <span>Sucursales con stock:</span>
+                @for (w of line.pickupAlternatives; track w.warehouseId) {
+                  <button
+                    appButton
+                    variant="secondary"
+                    type="button"
+                    [disabled]="loadingPreview()"
+                    (click)="pickAt(w.warehouseId)"
+                  >
+                    Retirar en {{ w.name }}
+                  </button>
+                }
+              </div>
+            }
+          </li>
+        }
+      </ul>
+    </div>
+
+    <aside class="flex flex-col gap-4 rounded-lg border border-slate-200 bg-white p-4">
+      <div>
+        <h3 class="font-semibold">Datos</h3>
+        <p class="text-sm">{{ pv.customer?.fullName }}</p>
+        <p class="text-sm">{{ pv.customer?.email }} · {{ pv.customer?.phone }}</p>
+      </div>
+      <div>
+        <h3 class="font-semibold">Entrega</h3>
+        @if (pv.fulfillment?.method === 'PICKUP') {
+          <p class="text-sm">
+            Retiro en
+            @for (w of pickupWarehouses(); track w.warehouseId) {
+              @if (w.warehouseId === pv.fulfillment?.pickupWarehouseId) {
+                {{ w.name }} ({{ w.city }})
+              }
+            }
+          </p>
+        } @else {
+          <p class="text-sm">
+            Envío a {{ pv.fulfillment?.shippingAddress?.street }}
+            @if (pv.fulfillment?.shippingAddress?.city) {
+              , {{ pv.fulfillment?.shippingAddress?.city }}
+            }
+          </p>
+        }
+      </div>
+      <dl class="grid grid-cols-2 gap-y-1 text-sm">
+        <dt>Subtotal</dt>
+        <dd class="text-right">{{ pv.subtotal | currency: 'USD' }}</dd>
+        <dt>Envío</dt>
+        <dd class="text-right">
+          {{ pv.shippingCost === 0 ? 'Sin costo' : (pv.shippingCost | currency: 'USD') }}
+        </dd>
+        <dt class="text-base font-bold">Total</dt>
+        <dd class="text-right text-base font-bold">{{ pv.total | currency: 'USD' }}</dd>
+      </dl>
+      <p class="text-xs text-slate-500">{{ pv.paymentNote }}</p>
+      <p class="text-xs text-slate-500">
+        Este resumen vale hasta las {{ pv.expiresAt | date: 'HH:mm' }}.
+      </p>
+
+      @if (pv.canConfirm) {
+        <button
+          appButton
+          type="button"
+          [disabled]="confirming() || loadingPreview()"
+          (click)="confirm()"
+        >
+          {{
+            confirming() ? 'Confirmando…' : 'Confirmar compra por ' + (pv.total | currency: 'USD')
+          }}
+        </button>
+      } @else {
+        <p class="text-sm font-medium text-stock-out" role="status">
+          Hay productos que no se pueden comprar así. Elegí otra sucursal o corregí el carrito.
+        </p>
+        <a appButton variant="secondary" routerLink="/cart">Ir al carrito</a>
+      }
+      <button appButton variant="link" type="button" [disabled]="confirming()" (click)="edit()">
+        Modificar datos
+      </button>
+    </aside>
+  </section>
+}
