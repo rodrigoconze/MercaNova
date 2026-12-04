@@ -1,0 +1,302 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  afterRenderEffect,
+  computed,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
+import { finalize, map, of, switchMap, timer } from 'rxjs';
+import { ChatMessage, ChatProvider } from '../core/api/assistant.models';
+import { AssistantService } from '../core/api/assistant.service';
+import { CartStore } from '../core/api/cart.service';
+import { toApiError } from '../core/errors';
+import { SessionService, newUuid } from '../core/session';
+import { AssistantResponse } from './assistant-response';
+
+export type AssistantAvailability = 'checking' | 'ready' | 'unavailable';
+type HistoryState = 'idle' | 'loading' | 'ready' | 'failed';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+@Component({
+  selector: 'app-assistant-chat',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [RouterLink, AssistantResponse],
+  templateUrl: './assistant-chat.html',
+  styleUrl: './assistant-chat.css',
+})
+export class AssistantChat {
+  private readonly api = inject(AssistantService);
+  private readonly cart = inject(CartStore);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  private readonly storageKey = `mercanova.conversation.${inject(SessionService).id}`;
+  private conversationId = this.savedConversation();
+  private uncertainSend: { text: string; previousCount: number } | null = null;
+
+  private readonly launcher = viewChild<ElementRef<HTMLButtonElement>>('launcher');
+  private readonly closeButton = viewChild<ElementRef<HTMLButtonElement>>('closeButton');
+  private readonly composer = viewChild<ElementRef<HTMLTextAreaElement>>('composer');
+  private readonly transcript = viewChild<ElementRef<HTMLElement>>('transcript');
+
+  readonly availability = input<AssistantAvailability>('ready');
+  readonly providers = input<readonly ChatProvider[]>(['ollama', 'gemini']);
+  readonly defaultProvider = input<ChatProvider>('ollama');
+  private readonly selectedProvider = signal<ChatProvider | null>(null);
+  protected readonly provider = computed(() => {
+    const available = this.providers();
+    const selected = this.selectedProvider() ?? this.defaultProvider();
+    return available.includes(selected) ? selected : (available[0] ?? null);
+  });
+  protected readonly maxLength = 1000;
+  protected readonly open = signal(false);
+  protected readonly draft = signal('');
+  protected readonly pending = signal<string | null>(null);
+  protected readonly messages = signal<ChatMessage[]>([]);
+  protected readonly history = signal<HistoryState>('idle');
+  protected readonly error = signal('');
+  protected readonly coolingDown = signal(false);
+  protected readonly canWrite = computed(
+    () => this.availability() === 'ready' && this.history() === 'ready' && this.provider() !== null,
+  );
+  protected readonly canSend = computed(
+    () =>
+      this.canWrite() &&
+      this.pending() === null &&
+      !this.coolingDown() &&
+      this.draft().trim().length > 0 &&
+      this.draft().length <= this.maxLength,
+  );
+
+  constructor() {
+    afterRenderEffect({
+      mixedReadWrite: () => {
+        this.messages();
+        const pending = this.pending();
+        const transcript = this.transcript()?.nativeElement;
+        if (!transcript) {
+          return;
+        }
+
+        const latestReply = pending
+          ? null
+          : transcript.querySelector<HTMLElement>('app-assistant-response:last-child > article');
+        const padding = Number.parseFloat(getComputedStyle(transcript).paddingTop) || 0;
+        if (latestReply && latestReply.offsetHeight > transcript.clientHeight - padding * 2) {
+          transcript.scrollTop +=
+            latestReply.getBoundingClientRect().top -
+            transcript.getBoundingClientRect().top -
+            padding;
+        } else {
+          transcript.scrollTop = transcript.scrollHeight;
+        }
+      },
+    });
+  }
+
+  protected show(): void {
+    this.open.set(true);
+    if (this.history() === 'idle') {
+      this.loadHistory();
+    }
+    this.focusComposer();
+  }
+
+  protected close(restoreFocus = true): void {
+    this.open.set(false);
+    if (restoreFocus) {
+      afterNextRender(() => this.launcher()?.nativeElement.focus(), { injector: this.injector });
+    }
+  }
+
+  protected loadHistory(): void {
+    if (!this.conversationId) {
+      this.history.set('ready');
+      return;
+    }
+
+    this.history.set('loading');
+    this.error.set('');
+    this.api
+      .messages(this.conversationId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (messages) => {
+          this.messages.set(messages);
+          this.history.set('ready');
+          this.reconcileSend(messages);
+          if (this.open() && this.closeButton()?.nativeElement === document.activeElement) {
+            this.focusComposer();
+          }
+        },
+        error: (error: unknown) => {
+          const result = toApiError(error);
+          if (result.code === 'CONVERSATION_NOT_FOUND') {
+            this.resetConversation();
+            this.history.set('ready');
+          } else {
+            this.history.set('failed');
+          }
+          this.error.set(result.message);
+        },
+      });
+  }
+
+  protected handleEnter(event: Event): void {
+    if (event instanceof KeyboardEvent && !event.shiftKey && !event.isComposing) {
+      this.send(event);
+    }
+  }
+
+  protected selectProvider(value: string): void {
+    if ((value === 'gemini' || value === 'ollama') && this.providers().includes(value)) {
+      this.selectedProvider.set(value);
+    }
+  }
+
+  protected send(event: Event): void {
+    event.preventDefault();
+    const provider = this.provider();
+    if (!provider || !this.canSend()) {
+      return;
+    }
+
+    const draft = this.draft();
+    const text = draft.trim();
+    this.pending.set(text);
+    this.draft.set('');
+    this.error.set('');
+    const conversation = this.conversationId
+      ? of(this.conversationId)
+      : this.api.createConversation().pipe(
+          map(({ conversationId }) => {
+            this.saveConversation(conversationId);
+            return conversationId;
+          }),
+        );
+
+    conversation
+      .pipe(
+        switchMap((id) => this.api.sendMessage(id, text, provider)),
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.pending.set(null)),
+      )
+      .subscribe({
+        next: (reply) => {
+          const createdAt = new Date().toISOString();
+          this.messages.update((previous) => [
+            ...previous,
+            { messageId: newUuid(), role: 'user', text, inputMode: 'text', createdAt },
+            { messageId: reply.runId, role: 'assistant', reply, createdAt },
+          ]);
+          if (reply.cartChanged && reply.cart) {
+            this.cart.applyAssistantCart(reply.cart);
+          } else if (reply.cartChanged) {
+            this.cart
+              .load()
+              .pipe(takeUntilDestroyed(this.destroyRef))
+              .subscribe({ error: () => undefined });
+          }
+        },
+        error: (error: unknown) => {
+          this.draft.set(draft);
+          this.handleSendError(error, text);
+        },
+      });
+  }
+
+  private handleSendError(error: unknown, text: string): void {
+    const result = toApiError(error);
+    if (this.conversationId && (result.status === 0 || result.status >= 500)) {
+      // El servidor puede haber guardado el turno. Consultar el historial evita reenviar la operación.
+      this.uncertainSend = { text, previousCount: this.messages().length };
+      this.loadHistory();
+      return;
+    }
+
+    this.error.set(
+      result.code === 'VALIDATION_ERROR'
+        ? (result.fieldErrors['text']?.[0] ?? result.fieldErrors['provider']?.[0] ?? result.message)
+        : result.message,
+    );
+    if (result.code === 'CONVERSATION_NOT_FOUND') {
+      this.resetConversation();
+    }
+    if (result.status === 429 && error instanceof HttpErrorResponse) {
+      const seconds = Number(error.headers.get('Retry-After'));
+      this.coolingDown.set(true);
+      timer((Number.isFinite(seconds) && seconds > 0 ? seconds : 5) * 1000)
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe(() => this.coolingDown.set(false));
+    }
+  }
+
+  private reconcileSend(messages: ChatMessage[]): void {
+    if (!this.uncertainSend) {
+      return;
+    }
+    const { text, previousCount } = this.uncertainSend;
+    this.uncertainSend = null;
+    const sent = messages.findIndex(
+      (message, index) =>
+        index >= previousCount && message.role === 'user' && message.text === text,
+    );
+    const reply = sent >= 0 ? messages[sent + 1]?.reply : undefined;
+    if (!reply) {
+      this.error.set('No pudimos confirmar el envío. Tu mensaje sigue en el borrador.');
+      return;
+    }
+
+    this.draft.set('');
+    if (reply.cartChanged) {
+      this.cart
+        .load()
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({ error: () => undefined });
+    }
+  }
+
+  private focusComposer(): void {
+    afterNextRender(
+      () => (this.canWrite() ? this.composer() : this.closeButton())?.nativeElement.focus(),
+      { injector: this.injector },
+    );
+  }
+
+  private savedConversation(): string | null {
+    try {
+      const id = sessionStorage.getItem(this.storageKey);
+      return id && UUID.test(id) ? id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveConversation(id: string | null): void {
+    this.conversationId = id;
+    try {
+      if (id) {
+        sessionStorage.setItem(this.storageKey, id);
+      } else {
+        sessionStorage.removeItem(this.storageKey);
+      }
+    } catch {
+      // La conversación puede continuar en memoria si el almacenamiento no está disponible.
+    }
+  }
+
+  private resetConversation(): void {
+    this.saveConversation(null);
+    this.uncertainSend = null;
+    this.messages.set([]);
+  }
+}

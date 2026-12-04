@@ -45,6 +45,8 @@ const MESSAGES: Record<string, string> = {
   PRICE_CHANGED:
     'El precio cambió desde que revisaste la compra. Revisá el nuevo total y confirmá de nuevo.',
   ORDER_NOT_FOUND: 'No encontramos esa orden.',
+  CONVERSATION_NOT_FOUND: 'La conversación anterior ya no está disponible. Podés empezar otra.',
+  AGENT_RUN_NOT_FOUND: 'No encontramos la traza de esa respuesta.',
   RATE_LIMITED: 'Hiciste muchos pedidos seguidos. Esperá un momento y volvé a intentar.',
 };
 

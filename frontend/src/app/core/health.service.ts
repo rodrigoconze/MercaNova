@@ -1,13 +1,15 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import { ChatProvider } from './api/assistant.models';
 
 /** Respuesta de GET /api/health (schema Health del contrato). */
 export interface Health {
   status: 'ok' | 'degraded';
   database: boolean;
   llmConfigured: boolean;
-  llmProvider: string;
+  llmProvider: ChatProvider;
+  chatProviders: ChatProvider[];
   productsIndexed: number;
   productsTotal: number;
 }

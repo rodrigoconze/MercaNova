@@ -1,5 +1,6 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { AssistantAvailability, AssistantChat } from './assistant/assistant-chat';
 import { CartStore } from './core/api/cart.service';
 import { Health, HealthService } from './core/health.service';
 import { Toaster } from './shared/toaster';
@@ -7,7 +8,7 @@ import { Toaster } from './shared/toaster';
 type ApiState = { kind: 'loading' } | { kind: 'ready'; health: Health } | { kind: 'unreachable' };
 
 @Component({
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Toaster],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Toaster, AssistantChat],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',
@@ -22,6 +23,15 @@ export class App implements OnInit {
   protected readonly health = computed(() => {
     const state = this.api();
     return state.kind === 'ready' ? state.health : null;
+  });
+  protected readonly assistantAvailability = computed<AssistantAvailability>(() => {
+    const state = this.api();
+    if (state.kind === 'loading') {
+      return 'checking';
+    }
+    return state.kind === 'ready' && state.health.database && state.health.chatProviders?.length
+      ? 'ready'
+      : 'unavailable';
   });
 
   ngOnInit(): void {

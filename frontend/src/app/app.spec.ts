@@ -26,6 +26,7 @@ describe('App', () => {
       status: 'degraded',
       database: true,
       llmConfigured: false,
+      chatProviders: [],
       llmProvider: 'gemini',
       productsIndexed: 0,
       productsTotal: 0,

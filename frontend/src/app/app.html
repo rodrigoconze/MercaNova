@@ -42,6 +42,11 @@
 </main>
 
 <app-toaster />
+<app-assistant-chat
+  [availability]="assistantAvailability()"
+  [providers]="health()?.chatProviders ?? []"
+  [defaultProvider]="health()?.llmProvider ?? 'ollama'"
+/>
 
 <footer class="border-t border-slate-200 px-4 py-2 text-xs" aria-live="polite">
   <div class="mx-auto max-w-6xl">

@@ -1,0 +1,37 @@
+:host {
+  --chat-top: max(1rem, env(safe-area-inset-top, 0px));
+  --chat-right: max(1rem, env(safe-area-inset-right, 0px));
+  --chat-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  --chat-left: max(1rem, env(safe-area-inset-left, 0px));
+  position: fixed;
+  z-index: 40;
+  inset-inline-end: var(--chat-right);
+  inset-block-end: var(--chat-bottom);
+}
+
+.chat-panel {
+  inline-size: min(26rem, calc(100vw - var(--chat-left) - var(--chat-right)));
+  block-size: min(38rem, calc(100dvh - var(--chat-top) - var(--chat-bottom)));
+}
+
+.chat-icon {
+  position: relative;
+  display: block;
+  inline-size: 1.125rem;
+  block-size: 0.875rem;
+  border: 1.5px solid currentColor;
+  border-radius: 0.3rem;
+}
+
+.chat-icon::after {
+  position: absolute;
+  inset-block-end: -0.225rem;
+  inset-inline-start: 0.19rem;
+  inline-size: 0.33rem;
+  block-size: 0.33rem;
+  content: '';
+  background: inherit;
+  border-inline-start: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: skewY(-35deg);
+}

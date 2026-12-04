@@ -44,6 +44,11 @@ export class CartStore {
     return this.http.delete<Cart>('/api/cart').pipe(tap((cart) => this.state.set(cart)));
   }
 
+  /** Último carrito devuelto por la API después de un cambio desde el asistente. */
+  applyAssistantCart(cart: Cart): void {
+    this.state.set(cart);
+  }
+
   /** Después de una compra el backend vació el carrito: se refleja sin otra request. */
   markEmptied(): void {
     this.state.set(EMPTY_CART);

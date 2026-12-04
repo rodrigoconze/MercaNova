@@ -1,0 +1,61 @@
+<details
+  class="rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+  (toggle)="requestTrace($event)"
+>
+  <summary
+    class="cursor-pointer rounded-lg px-2.5 py-2 font-semibold text-brand-700 focus-visible:outline-2 focus-visible:outline-brand-600"
+  >
+    Ver traza
+  </summary>
+  <div class="space-y-2 border-t border-slate-100 px-2.5 py-2" aria-live="polite">
+    @if (trace.isLoading()) {
+      <p>Cargando traza…</p>
+    } @else if (trace.error(); as failure) {
+      <p>{{ errorMessage(failure).message }}</p>
+      <button type="button" class="font-semibold text-brand-700 underline" (click)="trace.reload()">
+        Reintentar
+      </button>
+    } @else if (trace.hasValue()) {
+      @let run = trace.value();
+      <dl class="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
+        @if (run.provider) {
+          <dt class="font-medium">Proveedor</dt>
+          <dd>{{ run.provider }}</dd>
+        }
+        @if (run.model) {
+          <dt class="font-medium">Modelo</dt>
+          <dd class="break-all">{{ run.model }}</dd>
+        }
+        @if (run.status) {
+          <dt class="font-medium">Estado</dt>
+          <dd>{{ status[run.status] }}</dd>
+        }
+        @if (run.stopReason) {
+          <dt class="font-medium">Motivo de parada</dt>
+          <dd>{{ stopReason[run.stopReason] }}</dd>
+        }
+        @if (run.latencyMs !== undefined) {
+          <dt class="font-medium">Duración</dt>
+          <dd>{{ run.latencyMs }} ms</dd>
+        }
+      </dl>
+      @if (run.steps?.length) {
+        <ol aria-label="Pasos del agente" class="space-y-1.5 border-t border-slate-100 pt-2">
+          @for (step of run.steps; track step.stepNo ?? $index) {
+            <li class="break-words">
+              <span class="font-semibold">{{
+                step.toolName || (step.kind ? kind[step.kind] : 'Paso')
+              }}</span>
+              @if (step.resultSummary) {
+                <span> · {{ step.resultSummary }}</span>
+              }
+              @if (step.error) {
+                <span class="text-stock-out"> · {{ step.error }}</span>
+              }
+            </li>
+          }
+        </ol>
+      }
+    }
+  </div>
+</details>

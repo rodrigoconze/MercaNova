@@ -1,0 +1,149 @@
+@if (open()) {
+  <section
+    id="assistant-chat-panel"
+    class="chat-panel flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+    role="dialog"
+    aria-labelledby="assistant-chat-title"
+    (keydown.escape)="close(); $event.stopPropagation()"
+  >
+    <header
+      class="flex items-center justify-between gap-3 bg-brand-900 py-2.5 pr-2.5 pl-4 text-white"
+    >
+      <h2 id="assistant-chat-title" class="text-base font-semibold">Asistente de compras</h2>
+      <button
+        #closeButton
+        type="button"
+        aria-label="Cerrar el chat"
+        class="grid size-9 place-items-center rounded-lg text-xl leading-none hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white"
+        (click)="close()"
+      >
+        <span aria-hidden="true">×</span>
+      </button>
+    </header>
+
+    <div class="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2">
+      <label for="assistant-chat-provider" class="text-sm font-medium text-slate-700">Modelo</label>
+      <select
+        #providerMenu
+        id="assistant-chat-provider"
+        class="min-h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-brand-600 disabled:bg-slate-100 disabled:text-slate-500"
+        [disabled]="availability() !== 'ready' || pending() !== null"
+        (change)="selectProvider(providerMenu.value)"
+      >
+        <option value="ollama" [selected]="provider() === 'ollama'" [disabled]="!providers().includes('ollama')">
+          Local (Ollama)
+        </option>
+        <option value="gemini" [selected]="provider() === 'gemini'" [disabled]="!providers().includes('gemini')">
+          Gemini
+        </option>
+      </select>
+    </div>
+
+    <div
+      #transcript
+      role="log"
+      aria-label="Conversación"
+      aria-live="polite"
+      aria-relevant="additions text"
+      class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-slate-50 p-4"
+    >
+      @if (history() === 'loading') {
+        <p class="text-sm text-slate-600">Cargando conversación…</p>
+      } @else if (messages().length === 0 && !pending() && !error() && availability() === 'ready') {
+        <div
+          class="max-w-72 rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-3 py-2.5 text-sm"
+        >
+          <p class="font-semibold text-brand-900">¿Qué estás buscando?</p>
+          <p class="mt-1 text-slate-600">Contame qué necesitás y cuánto querés gastar.</p>
+        </div>
+      }
+
+      @for (message of messages(); track message.messageId) {
+        @if (message.role === 'user') {
+          <p
+            class="ml-auto w-fit max-w-[88%] rounded-2xl rounded-tr-sm bg-brand-700 px-3 py-2.5 text-sm break-words whitespace-pre-wrap text-white"
+          >
+            <span class="sr-only">Vos: </span>{{ message.text }}
+          </p>
+        } @else if (message.reply; as reply) {
+          <app-assistant-response [reply]="reply" (productOpened)="close(false)" />
+        }
+      }
+
+      @if (pending(); as text) {
+        <p
+          class="ml-auto w-fit max-w-[88%] rounded-2xl rounded-tr-sm bg-brand-700 px-3 py-2.5 text-sm break-words whitespace-pre-wrap text-white"
+        >
+          <span class="sr-only">Vos: </span>{{ text }}
+        </p>
+        <p class="text-sm text-slate-600">El asistente está respondiendo…</p>
+      }
+    </div>
+
+    <form class="space-y-2 border-t border-slate-200 bg-white p-3" (submit)="send($event)">
+      @if (availability() === 'checking') {
+        <p class="text-sm text-slate-600" role="status">Conectando con el asistente…</p>
+      } @else if (availability() === 'unavailable') {
+        <p class="text-sm text-slate-700" role="status">
+          El asistente no está disponible.
+          <a routerLink="/" class="font-semibold text-brand-700 underline" (click)="close(false)"
+            >Ir al catálogo</a
+          >
+        </p>
+      }
+
+      @if (error(); as message) {
+        <p role="alert" class="text-sm text-stock-out">{{ message }}</p>
+      }
+      @if (history() === 'failed') {
+        <button
+          type="button"
+          class="text-sm font-semibold text-brand-700 underline"
+          (click)="loadHistory()"
+        >
+          Volver a cargar el historial
+        </button>
+      }
+
+      <label for="assistant-chat-message" class="sr-only">Mensaje para el asistente</label>
+      <textarea
+        #composer
+        id="assistant-chat-message"
+        placeholder="Escribí tu consulta…"
+        rows="2"
+        aria-describedby="assistant-chat-counter"
+        class="block w-full resize-none rounded-lg border border-slate-300 px-3 py-2 text-base text-slate-900 focus-visible:border-brand-600 focus-visible:outline-2 focus-visible:outline-brand-600 disabled:bg-slate-100 disabled:text-slate-500 sm:text-sm"
+        [value]="draft()"
+        [maxLength]="maxLength"
+        [disabled]="!canWrite()"
+        [readOnly]="pending() !== null"
+        (input)="draft.set(composer.value)"
+        (keydown.enter)="handleEnter($event)"
+      ></textarea>
+      <div class="flex items-center justify-between gap-3">
+        <span id="assistant-chat-counter" class="text-xs tabular-nums text-slate-600">
+          {{ draft().length }}/{{ maxLength }} <span class="sr-only">caracteres</span>
+        </span>
+        <button
+          type="submit"
+          [disabled]="!canSend()"
+          class="min-h-9 rounded-lg bg-brand-700 px-4 py-1.5 text-sm font-semibold text-white hover:bg-brand-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:bg-slate-200 disabled:text-slate-600"
+        >
+          Enviar
+        </button>
+      </div>
+    </form>
+  </section>
+} @else {
+  <button
+    #launcher
+    type="button"
+    aria-label="Abrir el chat del asistente"
+    aria-haspopup="dialog"
+    class="flex min-h-12 items-center gap-2.5 rounded-full bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white shadow-lg ring-1 ring-brand-900/10 hover:bg-brand-900 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-700"
+    (click)="show()"
+  >
+    <span class="chat-icon" aria-hidden="true"></span>
+    Asistente
+  </button>
+}

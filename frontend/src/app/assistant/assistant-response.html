@@ -1,0 +1,79 @@
+@let answer = reply();
+<article aria-label="Respuesta del asistente" class="space-y-2.5">
+  <div
+    class="rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800"
+  >
+    <p class="break-words whitespace-pre-wrap">{{ answer.message }}</p>
+    @if (answer.clarificationQuestion; as question) {
+      @if (!answer.message.includes(question)) {
+        <p class="mt-2 font-medium text-brand-900">{{ question }}</p>
+      }
+    }
+    @if (answer.degraded) {
+      <a
+        routerLink="/"
+        class="mt-2 inline-block font-semibold text-brand-700 underline"
+        (click)="productOpened.emit()"
+      >
+        Ir al catálogo
+      </a>
+    }
+  </div>
+
+  @if (answer.products.length > 0) {
+    <ul aria-label="Productos del asistente" class="space-y-1.5">
+      @for (product of answer.products; track product.productId) {
+        <li class="rounded-xl border border-slate-200 bg-white p-2.5">
+          <a
+            [routerLink]="['/products', product.productId]"
+            class="text-sm font-semibold break-words text-brand-900 hover:underline focus-visible:outline-2 focus-visible:outline-brand-600"
+            (click)="productOpened.emit()"
+          >
+            {{ product.name }}
+          </a>
+          <div class="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+            <span class="text-sm font-semibold tabular-nums">{{
+              product.currentPrice | currency: 'USD' : 'USD '
+            }}</span>
+            <app-stock-badge [availability]="product.availability" />
+          </div>
+        </li>
+      }
+    </ul>
+  }
+
+  @if (answer.comparison; as comparison) {
+    @let ids = comparison.productIds ?? [];
+    @if (ids.length > 0) {
+      <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <table class="w-full text-left text-xs">
+          <caption
+            class="border-b border-slate-200 bg-brand-50 p-2 text-left font-semibold text-brand-900"
+          >
+            Comparación de productos
+          </caption>
+          <thead class="border-b border-slate-200 bg-slate-50 text-slate-700">
+            <tr>
+              <th scope="col" class="p-2">Atributo</th>
+              @for (id of ids; track id) {
+                <th scope="col" class="min-w-24 p-2">{{ productName(id) }}</th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of comparison.rows ?? []; track $index) {
+              <tr class="border-b border-slate-100 last:border-0">
+                <th scope="row" class="p-2 font-medium">{{ row.attribute }}</th>
+                @for (id of ids; track id; let index = $index) {
+                  <td class="p-2">{{ row.values?.[index] ?? 'Sin dato' }}</td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+
+  <app-assistant-trace [runId]="answer.runId" />
+</article>
