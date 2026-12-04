@@ -1,6 +1,9 @@
+using MercaNova.Api.Catalog;
+using MercaNova.Api.Common;
 using MercaNova.Api.Configuration;
+using MercaNova.Api.Importer;
 using MercaNova.Api.Observability;
-using Npgsql;
+using MercaNova.Api.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -24,7 +27,9 @@ builder.Services.Configure<OllamaOptions>(builder.Configuration.GetSection(Ollam
 var connectionString = builder.Configuration.GetConnectionString("Default")
     ?? throw new InvalidOperationException(
         "Falta la cadena de conexión 'ConnectionStrings:Default' (variable ConnectionStrings__Default).");
-builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
+builder.Services.AddPersistenceModule(connectionString);
+builder.Services.AddImporterModule(builder.Configuration);
+builder.Services.AddCatalogModule();
 
 // Errores como application/problem+json (RFC 9457), con traceId.
 builder.Services.AddProblemDetails(options =>
@@ -35,10 +40,17 @@ builder.Services.AddProblemDetails(options =>
 
 var app = builder.Build();
 
+// Migraciones + importación del dataset si la base está vacía (D18).
+await app.InitializeDatabaseAsync();
+
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
 app.MapHealthEndpoints();
+
+// Todas las rutas de negocio exigen X-Session-Id (D12); /api/health queda afuera.
+var api = app.MapGroup("/api").RequireSession();
+api.MapCatalogEndpoints();
 
 app.Run();
 

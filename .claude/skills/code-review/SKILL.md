@@ -45,6 +45,7 @@ Verificá cada punto que aplique al diff y marcá ✅ / ❌ / N/A:
 - Async correcto (sin `.Result`/`.Wait()`), `CancellationToken` propagado, recursos liberados.
 - Consultas: sin SQL concatenado con input del usuario; sin N+1 evidentes.
 - Nombres y estructura coherentes con el módulo donde viven; sin código muerto ni comentarios obsoletos.
+- Logs (skill `backend` §6): los eventos de negocio nuevos quedan registrados con el nivel correcto y plantillas estructuradas (sin `$"..."`); ningún log incluye datos personales del checkout, API keys ni prompts completos; no hay excepciones logueadas dos veces ni logs por ítem dentro de loops.
 
 ## 5. Tests y verificación
 - ¿Hay tests para el comportamiento nuevo o corregido? (ver skill `testing`)

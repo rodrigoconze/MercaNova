@@ -11,7 +11,7 @@ Complementa `AGENTS.md` (reglas no negociables y convenciones) con el **procedim
 1. **Requerimiento y decisión.** Ubicá el RF/RNF en `docs/letra.pdf` y la decisión en `docs/decisiones.md`. Si lo que vas a hacer la contradice, preguntá antes.
 2. **Contrato primero.** Si se agrega o cambia un endpoint, request, response o `code` de error, se actualiza `docs/openapi.yaml` **en el mismo cambio**. El código sigue al contrato, no al revés.
 3. **Modelo de datos** (si hace falta): entidad + configuración + migración (§4).
-4. **Servicio** con la lógica de negocio (§3).
+4. **Servicio** con la lógica de negocio (§3) y sus **logs** (§6): qué eventos deja registrados.
 5. **Endpoint** fino que valida la forma de la entrada y delega en el servicio (§2).
 6. **Registro** en DI y en `Program.cs` a través de una extensión del módulo.
 7. **Tests** (skill `testing`): unit para reglas puras, integración para SQL y HTTP.
@@ -75,9 +75,48 @@ Patrón de referencia: `Observability/HealthEndpoints.cs`.
 ## 5. Configuración y sesión
 - Opciones tipadas con `AddOptions<T>().Bind(...).ValidateDataAnnotations().ValidateOnStart()` (ver `Configuration/LlmOptions.cs`). Toda variable nueva va a `.env.example` con un valor de ejemplo vacío o ficticio.
 - `X-Session-Id` es obligatorio en todas las rutas salvo `/api/health`: se lee en un solo lugar (filtro de endpoint o servicio de sesión) y se valida que sea un UUID. Los servicios reciben la sesión ya resuelta.
-- Logs con `ILogger<T>` y plantillas estructuradas (`"Order {OrderNumber} created"`), sin datos personales del checkout ni secretos.
+- Logs: ver §6.
 
-## 6. Verificación
+## 6. Logs (D15)
+Todo cambio de backend se pregunta **qué hay que poder reconstruir después** (en la demo, en un bug, en el video de entrega) y deja esos eventos en el log. Los logs salen en JSON por consola (`docker compose logs api`).
+
+**Niveles**
+| Nivel | Cuándo |
+|---|---|
+| `Information` | Evento de negocio que cambia estado o que se quiere reconstruir: orden creada, preview generado, importación, arranque. Uno por operación, no uno por ítem. |
+| `Warning` | Algo salió mal pero el sistema siguió: orden rechazada (con su `code`), dependencia degradada (base caída en health, LLM sin key), reintento o fallback del modelo, guardrail que rechazó una respuesta. |
+| `Error` | Falla inesperada que se loguea **una sola vez**, en el lugar que la maneja. Las excepciones no atrapadas ya las registra `UseExceptionHandler`: no hagas `catch { log; throw; }`. |
+| `Debug` | Detalle para diagnosticar (argumentos, conteos intermedios). No se ve en producción. |
+
+Los 4xx de validación (`VALIDATION_ERROR`, sesión inválida) no se loguean: el ProblemDetails ya le explica el problema al cliente.
+
+**Reglas**
+- `ILogger<T>` inyectado y **plantillas estructuradas**, con propiedades en PascalCase: `logger.LogInformation("Order {OrderNumber} created: {ItemCount} items, {Total} USD", ...)`. Nunca interpolación (`$"..."`) ni concatenación: se pierden las propiedades del JSON.
+- Mensajes en **inglés** (son técnicos, como los identificadores). Lo que ve el usuario va en el ProblemDetails, en español.
+- La excepción va como primer argumento: `logger.LogError(ex, "...")`. No pongas `ex.Message` en la plantilla.
+- Identificadores sí: `SessionId`, `ProductId`, `OrderNumber`, `PreviewId`, `RunId`, `Code`. **Nunca:** nombre, email, teléfono o dirección del checkout, API keys, connection strings ni el texto completo de prompts o respuestas del modelo (eso va resumido en `agent_steps`).
+- Correlación: no agregues `traceId` a mano. El JSON incluye los scopes de ASP.NET Core (`TraceId`, `RequestPath`), que es el mismo `traceId` del ProblemDetails. Usá `logger.BeginScope` solo si varias líneas comparten un id que no está en el request.
+- En operaciones lentas o críticas (transacción de la orden, llamada al LLM, transcripción, búsqueda) incluí `ElapsedMs`, medido con `Stopwatch.GetTimestamp()` / `Stopwatch.GetElapsedTime(...)`.
+- Volumen: nada de logs dentro de loops por fila o por ítem. Un resumen al final, como en la importación. No subas el nivel de `Microsoft.EntityFrameworkCore.Database.Command` (queda en `Warning` en `appsettings.json`).
+
+**Eventos mínimos por módulo** (si tocás el módulo y falta alguno, agregalo)
+| Módulo | Evento | Nivel | Propiedades |
+|---|---|---|---|
+| Importer | migraciones aplicadas; dataset importado u omitido | Information | conteos |
+| Importer | dataset inválido | Error | cantidad de errores (el detalle va en la excepción) |
+| Checkout | preview generado | Information | `PreviewId`, `SessionId`, `LineCount`, `Total`, `CanConfirm` |
+| Checkout | orden creada | Information | `OrderNumber`, `SessionId`, `ItemCount`, `Total`, `FulfillmentMethod`, `ElapsedMs` |
+| Checkout | orden rechazada | Warning | `Code`, `PreviewId`, `SessionId` |
+| Checkout | `Idempotency-Key` repetida (devuelve la misma orden) | Information | `OrderNumber`, `IdempotencyKey` |
+| Search | modo usado y caída a full-text por falta de LLM | Debug / Warning | `SearchMode`, `ResultCount`, `ElapsedMs` |
+| Assistant | fin de un turno | Information | `RunId`, `StopReason`, `Steps`, `InputTokens`, `OutputTokens`, `ElapsedMs` |
+| Assistant | reintento, fallback, guardrail que rechaza | Warning | `RunId`, `Model`, `Attempt`, `Reason` |
+| Voice | transcripción | Information / Warning si falla | `DurationMs`, `ElapsedMs`, `Code` |
+| Observability | base no disponible en health | Warning | — |
+
+Los logs no reemplazan a `agent_runs` / `agent_steps`: la traza del agente se guarda en la base (skill `assistant`) y el log solo deja el resumen.
+
+## 7. Verificación
 ```bash
 dotnet build backend/MercaNova.slnx            # warnings = errores
 dotnet test --solution backend/MercaNova.slnx
@@ -85,5 +124,7 @@ docker compose up --build                       # para probar el endpoint real (
 ```
 Probá el endpoint a mano con `curl` incluyendo `-H "X-Session-Id: <uuid>"` y revisá que el error tenga `code` y `traceId`.
 
-## 7. Al terminar
-Informá qué endpoints, entidades y migraciones cambiaron, si se actualizó el contrato y cómo verificarlo. Después pasá la skill `code-review`.
+Revisá también los logs del cambio: `docker compose logs api | grep <Evento>` después de ejercitarlo.
+
+## 8. Al terminar
+Informá qué endpoints, entidades y migraciones cambiaron, qué eventos se loguean, si se actualizó el contrato y cómo verificarlo. Después pasá la skill `code-review`.

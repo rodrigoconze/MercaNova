@@ -46,7 +46,9 @@ public class HealthEndpointWithoutDatabaseTests
     {
         // Puerto 1 en localhost: no hay Postgres; no requiere Docker.
         await using var factory = new MercaNovaApiFactory(
-            "Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=2", geminiApiKey: "test-key");
+            "Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=2",
+            geminiApiKey: "test-key",
+            migrateOnStartup: false);
         using var client = factory.CreateClient();
 
         var response = await client.GetAsync("/api/health", TestContext.Current.CancellationToken);

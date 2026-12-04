@@ -1,3 +1,4 @@
+using Npgsql;
 using Testcontainers.PostgreSql;
 
 namespace MercaNova.Tests.Integration;
@@ -37,6 +38,26 @@ public sealed class PostgresFixture : IAsyncLifetime
             await _container.DisposeAsync();
         }
     }
+
+    /// <summary>
+    /// Crea una base vacía en el contenedor y devuelve su cadena de conexión: cada clase de test que
+    /// escribe datos usa la suya, así no dependen del orden ni se pisan.
+    /// </summary>
+    public async Task<string> CreateDatabaseAsync(CancellationToken cancellationToken)
+    {
+        SkipIfUnavailable();
+        var name = "test_" + Guid.NewGuid().ToString("N");
+        await using (var connection = new NpgsqlConnection(ConnectionString))
+        {
+            await connection.OpenAsync(cancellationToken);
+            await using var command = new NpgsqlCommand($"CREATE DATABASE \"{name}\"", connection);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return new NpgsqlConnectionStringBuilder(ConnectionString) { Database = name }.ConnectionString;
+    }
+
+    public bool IsAvailable => _container is not null;
 
     public void SkipIfUnavailable() =>
         Assert.SkipWhen(_unavailableReason is not null, $"Docker no disponible: {_unavailableReason}");

@@ -60,6 +60,7 @@ Si un comando de esta lista cambia, actualizá esta sección.
 - Async de punta a punta; `CancellationToken` en toda operación de I/O.
 - Montos con `decimal` (C#) / `numeric(10,2)` (SQL). Nunca `double` para dinero.
 - Fechas en UTC.
+- Logs estructurados con `ILogger<T>` (D15): todo cambio de backend deja registrados sus eventos de negocio y fallas, sin datos personales ni secretos. Niveles, reglas y eventos mínimos por módulo en la skill `backend` (§6).
 - Frontend: servicios por recurso de la API, componentes standalone, sin lógica de negocio que duplique al backend (el backend valida siempre).
 - No agregar dependencias sin justificarlo en el PR o cambio; preferir lo que ya trae .NET o Angular.
 - Verificar versiones y nombres de modelos y librerías en su documentación oficial, no de memoria.

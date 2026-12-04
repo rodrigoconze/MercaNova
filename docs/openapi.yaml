@@ -5,6 +5,7 @@ info:
   description: |
     Contrato de la API de MercaNova.
     - Todas las rutas salvo /api/health requieren el header X-Session-Id (UUID generado por el frontend).
+      Si falta o no es un UUID válido (distinto de cero), responden 400 VALIDATION_ERROR con `errors["X-Session-Id"]`.
     - Precios en USD. Precio y stock se leen del estado actual de la base en cada respuesta.
     - Errores: application/problem+json (RFC 9457) con un `code` estable.
 servers:

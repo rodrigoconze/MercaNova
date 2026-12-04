@@ -120,6 +120,7 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
   - Envío: un único depósito que cubra la cantidad (el de más stock); si ninguno alcanza, se reparte entre depósitos de mayor a menor disponibilidad.
   - Retiro: el usuario elige la sucursal y todo sale de ella. Si una línea no alcanza, el preview lo indica, lista las sucursales que sí tienen stock y no deja confirmar.
 - **Precios:** el carrito muestra el precio actual y la orden guarda una copia del precio, el nombre y el SKU al momento de la compra.
+- **Número de orden:** el número sale de una secuencia de PostgreSQL, que nunca repite valores aunque haya compras simultáneas y no requiere bloqueos. El backend lo formatea como `MN-000123`: rellena con ceros hasta 6 dígitos sin recortar los números más largos. Se descartó calcular "máximo + 1", porque dos compras simultáneas obtendrían el mismo número, y también una tabla contador, que evita huecos pero pone en fila todas las compras. La numeración puede tener huecos si una compra falla después de obtener su número.
 - **Trade-offs:** el bloqueo serializa las compras de un mismo producto. Si el precio cambió entre el preview y la confirmación, la API responde 409 y el usuario tiene que volver a confirmar.
 
 ### D14. Voz
@@ -152,6 +153,13 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 - **Problema:** cargar el dataset provisto de forma reproducible y detectar inconsistencias.
 - **Decisión:** al iniciar, el backend aplica las migraciones y, si la base está vacía, importa el Excel montado desde `data/` (con ClosedXML). Después genera los embeddings si hay un proveedor configurado; si no, quedan pendientes.
 - **Validaciones:** ids únicos, relaciones válidas, `available = on_hand − reserved` y specs vacías guardadas como nulas. Si una validación falla, la importación se detiene con un error claro.
+- **Normalización:**
+  - El dataset escribe `None` en `value_text` para 37 specs sin valor (`Water Resistance`, `Backlight`). Se guardan como nulas, es decir "sin dato".
+  - Las listas separadas por `;` (`recommended_for`, `key_features`, `tags`) se guardan como arrays.
+  - Las fechas no indican zona horaria y se asumen en UTC.
+- **Escritura:** se lee y valida todo antes de escribir, y la carga va en una única transacción. Si algo falla, no queda una importación a medias.
+- **Estado de inventario:** al importar se respeta `inventory_status` tal como viene, aunque no es una función exacta del stock (hay filas "In stock" con 1 a 3 unidades). Después de una compra se recalcula con una regla propia: 0 unidades = "Out of stock", de 1 a 3 = "Low stock" y más de 3 = "In stock".
+- **Inactivos:** la exclusión se implementa como filtro global de EF Core sobre `products`, que agrega `WHERE active` en SQL a toda consulta. Solo se ignora explícitamente en la importación y donde hay que detectar un producto que pasó a inactivo (por ejemplo, una línea del carrito). La base además exige con restricciones `CHECK` que `available = on_hand − reserved`, que las cantidades no sean negativas y que la cantidad por línea del carrito esté entre 1 y 10.
 - **Trade-off:** el primer arranque tarda un poco más, a cambio de no requerir pasos manuales.
 
 ### D19. Estilos del frontend
