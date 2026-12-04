@@ -46,6 +46,7 @@
   [availability]="assistantAvailability()"
   [providers]="health()?.chatProviders ?? []"
   [defaultProvider]="health()?.llmProvider ?? 'ollama'"
+  [voiceConfigured]="health()?.voiceConfigured ?? false"
 />
 
 <footer class="border-t border-slate-200 px-4 py-2 text-xs" aria-live="polite">

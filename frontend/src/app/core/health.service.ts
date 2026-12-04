@@ -10,6 +10,7 @@ export interface Health {
   llmConfigured: boolean;
   llmProvider: ChatProvider;
   chatProviders: ChatProvider[];
+  voiceConfigured: boolean;
   productsIndexed: number;
   productsTotal: number;
 }

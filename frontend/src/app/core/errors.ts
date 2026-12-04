@@ -48,6 +48,10 @@ const MESSAGES: Record<string, string> = {
   CONVERSATION_NOT_FOUND: 'La conversación anterior ya no está disponible. Podés empezar otra.',
   AGENT_RUN_NOT_FOUND: 'No encontramos la traza de esa respuesta.',
   RATE_LIMITED: 'Hiciste muchos pedidos seguidos. Esperá un momento y volvé a intentar.',
+  AUDIO_TOO_LARGE: 'La grabación supera el límite de 60 segundos o 2 MB.',
+  UNSUPPORTED_AUDIO_FORMAT: 'No se pudo leer el audio de la grabación. Probá grabar de nuevo.',
+  EMPTY_TRANSCRIPTION: 'No se detectó voz. Probá grabar de nuevo o escribí tu consulta.',
+  TRANSCRIPTION_UNAVAILABLE: 'La transcripción no está disponible. Podés escribir tu consulta.',
 };
 
 /** Convierte cualquier error de HttpClient en un {@link ApiError}. */

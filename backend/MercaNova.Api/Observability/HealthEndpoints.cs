@@ -12,6 +12,7 @@ public sealed record HealthResponse(
     bool LlmConfigured,
     string LlmProvider,
     IReadOnlyList<string> ChatProviders,
+    bool VoiceConfigured,
     int ProductsIndexed,
     int ProductsTotal);
 
@@ -71,6 +72,7 @@ public static class HealthEndpoints
                 llmConfigured,
                 llm.Value.Provider,
                 chatProviders,
+                gemini.Value.HasTranscriptionConfiguration,
                 ProductsIndexed: counts?.Indexed ?? 0,
                 ProductsTotal: counts?.Total ?? 0);
 

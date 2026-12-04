@@ -15,13 +15,15 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { finalize, map, of, switchMap, timer } from 'rxjs';
+import { finalize, firstValueFrom, fromEvent, map, of, switchMap, takeUntil, timer } from 'rxjs';
 import { ChatMessage, ChatProvider } from '../core/api/assistant.models';
 import { AssistantService } from '../core/api/assistant.service';
 import { CartStore } from '../core/api/cart.service';
+import { VoiceService } from '../core/api/voice.service';
 import { toApiError } from '../core/errors';
 import { SessionService, newUuid } from '../core/session';
 import { AssistantResponse } from './assistant-response';
+import { VoiceRecorder, VoiceRecording } from './voice-recorder';
 
 export type AssistantAvailability = 'checking' | 'ready' | 'unavailable';
 type HistoryState = 'idle' | 'loading' | 'ready' | 'failed';
@@ -37,11 +39,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export class AssistantChat {
   private readonly api = inject(AssistantService);
   private readonly cart = inject(CartStore);
+  private readonly voice = inject(VoiceService);
+  private readonly recorder = inject(VoiceRecorder);
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
   private readonly storageKey = `mercanova.conversation.${inject(SessionService).id}`;
   private conversationId = this.savedConversation();
   private uncertainSend: { text: string; previousCount: number } | null = null;
+  private voiceAbort: AbortController | null = null;
+  private capture: VoiceRecording | null = null;
+  private draftMode: 'text' | 'voice' = 'text';
 
   private readonly launcher = viewChild<ElementRef<HTMLButtonElement>>('launcher');
   private readonly closeButton = viewChild<ElementRef<HTMLButtonElement>>('closeButton');
@@ -51,6 +58,7 @@ export class AssistantChat {
   readonly availability = input<AssistantAvailability>('ready');
   readonly providers = input<readonly ChatProvider[]>(['ollama', 'gemini']);
   readonly defaultProvider = input<ChatProvider>('ollama');
+  readonly voiceConfigured = input(false);
   private readonly selectedProvider = signal<ChatProvider | null>(null);
   protected readonly provider = computed(() => {
     const available = this.providers();
@@ -65,6 +73,8 @@ export class AssistantChat {
   protected readonly history = signal<HistoryState>('idle');
   protected readonly error = signal('');
   protected readonly coolingDown = signal(false);
+  protected readonly voiceState = signal<'idle' | 'permission' | 'recording' | 'transcribing'>('idle');
+  protected readonly voiceSupported = this.recorder.supported;
   protected readonly canWrite = computed(
     () => this.availability() === 'ready' && this.history() === 'ready' && this.provider() !== null,
   );
@@ -72,12 +82,14 @@ export class AssistantChat {
     () =>
       this.canWrite() &&
       this.pending() === null &&
+      this.voiceState() === 'idle' &&
       !this.coolingDown() &&
       this.draft().trim().length > 0 &&
       this.draft().length <= this.maxLength,
   );
 
   constructor() {
+    this.destroyRef.onDestroy(() => this.voiceAbort?.abort());
     afterRenderEffect({
       mixedReadWrite: () => {
         this.messages();
@@ -112,6 +124,7 @@ export class AssistantChat {
   }
 
   protected close(restoreFocus = true): void {
+    this.cancelVoice();
     this.open.set(false);
     if (restoreFocus) {
       afterNextRender(() => this.launcher()?.nativeElement.focus(), { injector: this.injector });
@@ -163,6 +176,66 @@ export class AssistantChat {
     }
   }
 
+  protected updateDraft(value: string): void {
+    this.draft.set(value);
+    if (!value.trim()) {
+      this.draftMode = 'text';
+    }
+  }
+
+  protected async recordVoice(): Promise<void> {
+    if (!this.canWrite() || !this.voiceConfigured() || !this.voiceSupported ||
+        this.pending() !== null || this.voiceState() !== 'idle') {
+      return;
+    }
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.voiceAbort = controller;
+    this.error.set('');
+    this.voiceState.set('permission');
+    try {
+      const capture = await this.recorder.start(signal);
+      signal.throwIfAborted();
+      this.capture = capture;
+      this.voiceState.set('recording');
+      const audio = await capture.wav;
+      signal.throwIfAborted();
+      this.voiceState.set('transcribing');
+      const result = await firstValueFrom(this.voice.transcribe(audio).pipe(takeUntil(fromEvent(signal, 'abort'))));
+      signal.throwIfAborted();
+      const previous = this.draft().trimEnd();
+      this.draft.set(previous ? `${previous} ${result.text}` : result.text);
+      this.draftMode = 'voice';
+      this.focusComposer();
+    } catch (error) {
+      if (!signal.aborted) {
+        this.error.set(error instanceof HttpErrorResponse
+          ? toApiError(error).message
+          : error instanceof DOMException && error.name === 'NotAllowedError'
+            ? 'El permiso del micrófono fue denegado. Revisá los permisos del navegador o escribí tu consulta.'
+            : 'No se pudo grabar el audio. Revisá el micrófono o escribí tu consulta.');
+      }
+    } finally {
+      if (this.voiceAbort === controller) {
+        this.voiceAbort = null;
+        this.capture = null;
+        this.voiceState.set('idle');
+      }
+    }
+  }
+
+  protected stopVoice(): void {
+    this.capture?.stop();
+  }
+
+  protected cancelVoice(): void {
+    this.voiceAbort?.abort();
+    this.voiceAbort = null;
+    this.capture = null;
+    this.voiceState.set('idle');
+  }
+
   protected send(event: Event): void {
     event.preventDefault();
     const provider = this.provider();
@@ -172,8 +245,9 @@ export class AssistantChat {
 
     const draft = this.draft();
     const text = draft.trim();
+    const mode = this.draftMode;
     this.pending.set(text);
-    this.draft.set('');
+    this.updateDraft('');
     this.error.set('');
     const conversation = this.conversationId
       ? of(this.conversationId)
@@ -186,7 +260,7 @@ export class AssistantChat {
 
     conversation
       .pipe(
-        switchMap((id) => this.api.sendMessage(id, text, provider)),
+        switchMap((id) => this.api.sendMessage(id, text, provider, mode)),
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.pending.set(null)),
       )
@@ -195,7 +269,7 @@ export class AssistantChat {
           const createdAt = new Date().toISOString();
           this.messages.update((previous) => [
             ...previous,
-            { messageId: newUuid(), role: 'user', text, inputMode: 'text', createdAt },
+            { messageId: newUuid(), role: 'user', text, inputMode: mode, createdAt },
             { messageId: reply.runId, role: 'assistant', reply, createdAt },
           ]);
           if (reply.cartChanged && reply.cart) {
@@ -209,6 +283,7 @@ export class AssistantChat {
         },
         error: (error: unknown) => {
           this.draft.set(draft);
+          this.draftMode = mode;
           this.handleSendError(error, text);
         },
       });
@@ -256,7 +331,7 @@ export class AssistantChat {
       return;
     }
 
-    this.draft.set('');
+    this.updateDraft('');
     if (reply.cartChanged) {
       this.cart
         .load()

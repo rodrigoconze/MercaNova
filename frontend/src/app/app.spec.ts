@@ -27,6 +27,7 @@ describe('App', () => {
       database: true,
       llmConfigured: false,
       chatProviders: [],
+      voiceConfigured: false,
       llmProvider: 'gemini',
       productsIndexed: 0,
       productsTotal: 0,

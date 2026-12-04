@@ -27,4 +27,6 @@ public static class ErrorCodes
     public const string AgentRunNotFound = "AGENT_RUN_NOT_FOUND";
     public const string EmptyTranscription = "EMPTY_TRANSCRIPTION";
     public const string TranscriptionUnavailable = "TRANSCRIPTION_UNAVAILABLE";
+    public const string AudioTooLarge = "AUDIO_TOO_LARGE";
+    public const string UnsupportedAudioFormat = "UNSUPPORTED_AUDIO_FORMAT";
 }

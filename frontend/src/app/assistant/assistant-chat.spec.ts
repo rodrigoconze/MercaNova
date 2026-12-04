@@ -7,6 +7,7 @@ import { CartStore } from '../core/api/cart.service';
 import { ProductSummary } from '../core/api/catalog.models';
 import { SessionService, sessionInterceptor } from '../core/session';
 import { AssistantChat } from './assistant-chat';
+import { VoiceRecorder, VoiceRecording } from './voice-recorder';
 
 const sessionId = '33333333-3333-4333-8333-333333333333';
 const storageKey = `mercanova.conversation.${sessionId}`;
@@ -41,9 +42,11 @@ describe('AssistantChat', () => {
   let fixture: ComponentFixture<AssistantChat>;
   let http: HttpTestingController;
   let host: HTMLElement;
+  let startVoice: ReturnType<typeof vi.fn<(signal: AbortSignal) => Promise<VoiceRecording>>>;
 
   beforeEach(() => {
     sessionStorage.removeItem(storageKey);
+    startVoice = vi.fn();
     TestBed.configureTestingModule({
       imports: [AssistantChat],
       providers: [
@@ -51,6 +54,7 @@ describe('AssistantChat', () => {
         provideHttpClient(withInterceptors([sessionInterceptor])),
         provideHttpClientTesting(),
         { provide: SessionService, useValue: { id: sessionId } },
+        { provide: VoiceRecorder, useValue: { supported: true, start: startVoice } },
       ],
     });
     http = TestBed.inject(HttpTestingController);
@@ -91,6 +95,58 @@ describe('AssistantChat', () => {
     expect(request.request.headers.get('X-Session-Id')).toBe(sessionId);
     request.flush(conversation, { status: 201, statusText: 'Created' });
   }
+
+  it('deja la transcripción en el borrador y espera la confirmación de envío', async () => {
+    let stop!: () => void;
+    const wav = new Blob(['wav'], { type: 'audio/wav' });
+    startVoice.mockResolvedValue({
+      stop: () => stop(),
+      wav: new Promise<Blob>((resolve) => (stop = () => resolve(wav))),
+    });
+    render();
+    fixture.componentRef.setInput('voiceConfigured', true);
+    fixture.detectChanges();
+    open();
+    const composer = type('Busco');
+    const button = (label: string) =>
+      Array.from(host.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === label)!;
+    button('Usar micrófono').click();
+    await fixture.whenStable();
+    button('Detener y transcribir').click();
+    await fixture.whenStable();
+
+    const transcription = http.expectOne('/api/voice/transcriptions');
+    expect(transcription.request.headers.get('X-Session-Id')).toBe(sessionId);
+    expect(transcription.request.body.get('audio').type).toBe('audio/wav');
+    transcription.flush({ text: 'auriculares', durationMs: 1000 });
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(composer.value).toBe('Busco auriculares');
+    });
+    http.expectNone('/api/conversations');
+    http.expectNone(messagesUrl);
+
+    submit();
+    createConversation();
+    const sent = http.expectOne(messagesUrl);
+    expect(sent.request.body).toEqual({ text: 'Busco auriculares', provider: 'ollama', inputMode: 'voice' });
+    sent.flush(reply);
+  });
+
+  it('mantiene el borrador de texto si el usuario deniega el micrófono', async () => {
+    startVoice.mockRejectedValue(new DOMException('Denied', 'NotAllowedError'));
+    render();
+    fixture.componentRef.setInput('voiceConfigured', true);
+    fixture.detectChanges();
+    open();
+    const composer = type('Mi borrador');
+    Array.from(host.querySelectorAll('button'))
+      .find((entry) => entry.textContent?.trim() === 'Usar micrófono')!.click();
+    await fixture.whenStable();
+    expect(composer.value).toBe('Mi borrador');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('permiso del micrófono');
+    http.expectNone('/api/voice/transcriptions');
+  });
 
   it('envía un turno en la sesión, muestra la respuesta y carga la traza al abrirla', async () => {
     render();

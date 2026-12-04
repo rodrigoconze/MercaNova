@@ -41,6 +41,7 @@ public sealed class GeminiOptions
     public string TranscriptionModel { get; set; } = "gemini-3.5-transcribe";
 
     public bool HasApiKey => !string.IsNullOrWhiteSpace(ApiKey);
+    public bool HasTranscriptionConfiguration => HasApiKey && !string.IsNullOrWhiteSpace(TranscriptionModel);
 }
 
 public sealed class OllamaOptions

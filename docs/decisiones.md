@@ -137,6 +137,7 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 - **Decisión:** (b). Angular graba en WAV mono a 16 kHz, el backend valida el tamaño (hasta 2 MB, unos 60 s) y el formato, y transcribe con `gemini-3.5-transcribe` (configurable). El texto vuelve al input para que el usuario lo revise.
 - **Justificación:** (a) depende del navegador y envía el audio a un servicio que no controlamos; (c) suma una imagen pesada y lenta sin GPU. WAV evita depender de formatos que el navegador elige y que Gemini no documenta.
 - **Trade-offs:** WAV pesa más que formatos comprimidos, lo que es irrelevante para 60 segundos. La voz necesita la key de Gemini incluso con Ollama; sin key, la interfaz lo avisa y se puede seguir por texto.
+- El navegador convierte la grabación a WAV PCM de 16 bits antes de enviarla. La API valida el encabezado y la duración y llama a Gemini Interactions con audio en línea y `store: false`. Solo el texto enviado manualmente al chat se guarda en la conversación.
 
 ### D15. Observabilidad
 - **Alternativas:** (a) OpenTelemetry con collector y Jaeger; (b) logs estructurados y trazas propias en tablas.

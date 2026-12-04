@@ -117,10 +117,45 @@
         [maxLength]="maxLength"
         [disabled]="!canWrite()"
         [readOnly]="pending() !== null"
-        (input)="draft.set(composer.value)"
+        (input)="updateDraft(composer.value)"
         (keydown.enter)="handleEnter($event)"
       ></textarea>
+      @switch (voiceState()) {
+        @case ('permission') {
+          <p role="status" class="text-xs text-slate-600">Esperando permiso para el micrófono…</p>
+        }
+        @case ('recording') {
+          <p role="status" class="text-xs text-slate-600">Grabando hasta 60 segundos…</p>
+        }
+        @case ('transcribing') {
+          <p role="status" class="text-xs text-slate-600">Transcribiendo audio con Gemini…</p>
+        }
+        @default {
+          @if (availability() === 'ready') {
+            @if (!voiceConfigured()) {
+              <p class="text-xs text-slate-600">Voz no disponible. Requiere configurar Gemini.</p>
+            } @else if (!voiceSupported) {
+              <p class="text-xs text-slate-600">El micrófono requiere un navegador compatible y una conexión segura.</p>
+            }
+          }
+        }
+      }
       <div class="flex items-center justify-between gap-3">
+        @if (voiceState() === 'recording') {
+          <button type="button" class="text-sm font-semibold text-brand-700 underline" (click)="stopVoice()">
+            Detener y transcribir
+          </button>
+        } @else if (voiceState() !== 'idle') {
+          <button type="button" class="text-sm font-semibold text-brand-700 underline" (click)="cancelVoice()">
+            Cancelar
+          </button>
+        } @else if (voiceConfigured() && voiceSupported) {
+          <button type="button" class="text-sm font-semibold text-brand-700 underline disabled:text-slate-500"
+            title="Transcribir con Gemini"
+            [disabled]="!canWrite() || pending() !== null" (click)="recordVoice()">
+            Usar micrófono
+          </button>
+        }
         <span id="assistant-chat-counter" class="text-xs tabular-nums text-slate-600">
           {{ draft().length }}/{{ maxLength }} <span class="sr-only">caracteres</span>
         </span>

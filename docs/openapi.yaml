@@ -433,6 +433,7 @@ paths:
 
   /voice/transcriptions:
     post:
+      operationId: TranscribeVoice
       tags: [Voice]
       summary: Transcribir audio a texto
       parameters: [ { $ref: '#/components/parameters/SessionId' } ]
@@ -447,8 +448,8 @@ paths:
                 audio:
                   type: string
                   format: binary
-                  description: WAV mono 16 kHz, máx. 2 MB (~60 s)
-                language: { type: string, default: es }
+                  description: WAV PCM de 16 bits, mono, 16 kHz, hasta 60 segundos y 2 MB
+                language: { type: string, default: es, maxLength: 35 }
       responses:
         '200':
           description: OK
@@ -460,10 +461,19 @@ paths:
                 properties:
                   text: { type: string }
                   durationMs: { type: integer }
-        '413': { $ref: '#/components/responses/Problem' }
-        '415': { $ref: '#/components/responses/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '413':
+          description: AUDIO_TOO_LARGE
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '415':
+          description: UNSUPPORTED_AUDIO_FORMAT
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '422':
-          description: EMPTY_TRANSCRIPTION (audio sin voz reconocible)
+          description: EMPTY_TRANSCRIPTION (audio sin voz reconocible) o VALIDATION_ERROR
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -523,6 +533,7 @@ components:
         database: { type: boolean }
         llmConfigured: { type: boolean }
         llmProvider: { type: string, enum: [gemini, ollama] }
+        voiceConfigured: { type: boolean, description: Configuración de Gemini disponible para transcribir audio }
         chatProviders:
           type: array
           description: Proveedores de chat configurados en el servidor. No indica que el servicio remoto esté en línea.

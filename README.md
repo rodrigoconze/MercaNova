@@ -60,6 +60,8 @@ En la web, abrí **Asistente** en la esquina inferior derecha. Podés enviar con
 
 En **Modelo**, elegí **Gemini** o **Local (Ollama)** antes de enviar. El cambio se aplica al siguiente mensaje y conserva el historial de la conversación. El turno usa el modelo y el índice del proveedor elegido. Si ese índice no está listo, usa la búsqueda por texto.
 
+Para dictar, abrí la app en `localhost` o por HTTPS, pulsá **Usar micrófono** y concedé el permiso. Al elegir **Detener y transcribir**, el audio se envía a Gemini y el texto vuelve al borrador. Revisalo y pulsá **Enviar** cuando esté listo. El modelo elegido en el chat procesa el mensaje. La voz requiere `GEMINI_API_KEY` y usa `GEMINI_TRANSCRIPTION_MODEL`.
+
 También podés consultar la API directamente desde PowerShell:
 
 ```powershell

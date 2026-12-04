@@ -14,10 +14,10 @@ export class AssistantService {
     return this.http.get<ChatMessage[]>(messagesUrl(conversationId));
   }
 
-  sendMessage(conversationId: string, text: string, provider: ChatProvider) {
+  sendMessage(conversationId: string, text: string, provider: ChatProvider, inputMode: 'text' | 'voice' = 'text') {
     return this.http.post<AssistantReply>(messagesUrl(conversationId), {
       text,
-      inputMode: 'text',
+      inputMode,
       provider,
     });
   }

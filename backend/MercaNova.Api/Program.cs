@@ -8,6 +8,7 @@ using MercaNova.Api.Importer;
 using MercaNova.Api.Observability;
 using MercaNova.Api.Persistence;
 using MercaNova.Api.Search;
+using MercaNova.Api.Voice;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -38,6 +39,7 @@ builder.Services.AddSearchModule();
 builder.Services.AddCartModule();
 builder.Services.AddCheckoutModule();
 builder.Services.AddAssistantModule(builder.Configuration);
+builder.Services.AddVoiceModule();
 
 // Un body mal formado responde 400 en todos los entornos. En Development Minimal APIs lanza una
 // excepción por defecto, que terminaría en un 500.
@@ -76,6 +78,7 @@ api.MapCatalogEndpoints();
 api.MapCartEndpoints();
 api.MapCheckoutEndpoints();
 api.MapAssistantEndpoints();
+api.MapVoiceEndpoints();
 
 app.Run();
 
