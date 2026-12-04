@@ -26,7 +26,8 @@ frontend/  app Angular
 data/      dataset xlsx (solo lectura)
 evals/     golden dataset y reportes
 docs/      decisiones, uso de IA, propuesta y diagramas
-.claude/skills/  skills del coding agent (backend, frontend, assistant, testing, code-review)
+.claude/skills/  skills de desarrollo para Claude Code
+.agents/skills/  skills de desarrollo para Codex
 ```
 
 ## Comandos
@@ -72,13 +73,16 @@ Si un comando de esta lista cambia, actualizá esta sección.
 - Toda ejecución deja traza en `agent_runs` / `agent_steps` (D15).
 
 ## Skills del coding agent
+
+Codex carga las skills del proyecto desde `.agents/skills/<nombre>/SKILL.md`. Claude Code usa `.claude/skills/<nombre>/SKILL.md`. Si cambia una instrucción compartida, actualizá ambas copias.
+
 - **`backend`**: endpoints, servicios, entidades, migraciones EF Core y errores.
 - **`frontend`**: pantallas, componentes y servicios Angular, manejo de errores y Tailwind.
 - **`assistant`**: tools, skills del producto, loop, guardrails y trazas del agente.
 - **`testing`** y **`code-review`**: ver abajo.
 
 ## Testing
-Usá la skill **`testing`** (`.claude/skills/testing/SKILL.md`) para agregar o modificar tests. Resumen:
+Usá la skill **`testing`** para agregar o modificar tests. Resumen:
 - Las reglas de negocio críticas (stock, confirmación, transacción, guardrails, loop del agente) necesitan test.
 - Los tests no llaman a servicios externos: para el LLM se usa un `IChatClient` falso.
 - Los evals con el modelo real van en `MercaNova.Evals`, no en los tests.
@@ -86,7 +90,7 @@ Usá la skill **`testing`** (`.claude/skills/testing/SKILL.md`) para agregar o m
 ## Definición de terminado
 Un cambio está terminado cuando:
 1. compila sin warnings nuevos, y los tests afectados existen y pasan;
-2. se revisó con la skill **`code-review`** (`.claude/skills/code-review/SKILL.md`), que incluye la revisión de secretos;
+2. se revisó con la skill **`code-review`**, que incluye la revisión de secretos;
 3. si cambió una decisión, la API o un comando, se actualizó `docs/decisiones.md`, `docs/openapi.yaml` o este archivo;
 4. si se usó una herramienta de IA nueva o en un contexto que no figura en `docs/uso-ia.md`, se actualizó ese documento.
 

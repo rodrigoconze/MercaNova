@@ -7,6 +7,7 @@ Declaración de uso de IA, según la sección "Uso de material de apoyo y/o cons
 | Herramienta | Modelo | Uso |
 |---|---|---|
 | Claude Code (CLI) | Claude Opus 5.5 | Coding agent durante todo el desarrollo. |
+| Codex | Según la sesión | Revisión y adaptación de las skills de desarrollo para su uso en Codex. |
 
 Gemini (y opcionalmente Ollama) forma parte del producto: es el modelo del asistente, de los embeddings y de la transcripción. No es una herramienta de desarrollo.
 
