@@ -1,4 +1,5 @@
 using MercaNova.Api.Configuration;
+using MercaNova.Api.Search;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
@@ -10,6 +11,7 @@ public sealed record HealthResponse(
     bool Database,
     bool LlmConfigured,
     string LlmProvider,
+    IReadOnlyList<string> ChatProviders,
     int ProductsIndexed,
     int ProductsTotal);
 
@@ -29,7 +31,7 @@ public static class HealthReport
         llm.Provider switch
         {
             LlmProviders.Gemini => gemini.HasApiKey,
-            LlmProviders.Ollama => Uri.TryCreate(ollama.BaseUrl, UriKind.Absolute, out _),
+            LlmProviders.Ollama => ollama.IsConfigured,
             _ => false,
         };
 }
@@ -45,21 +47,32 @@ public static class HealthEndpoints
             IOptions<LlmOptions> llm,
             IOptions<GeminiOptions> gemini,
             IOptions<OllamaOptions> ollama,
+            EmbeddingProfile profile,
             ILoggerFactory loggerFactory,
             CancellationToken cancellationToken) =>
         {
             var logger = loggerFactory.CreateLogger("Health");
-            var database = await CanConnectAsync(dataSource, logger, cancellationToken);
+            var counts = await ReadCatalogCountsAsync(dataSource, profile.IndexKey, profile.Dimensions, logger, cancellationToken);
+            var database = counts is not null;
             var llmConfigured = HealthReport.IsLlmConfigured(llm.Value, gemini.Value, ollama.Value);
+            var chatProviders = new List<string>(2);
+            if (gemini.Value.HasApiKey)
+            {
+                chatProviders.Add(LlmProviders.Gemini);
+            }
+            if (ollama.Value.IsChatConfigured)
+            {
+                chatProviders.Add(LlmProviders.Ollama);
+            }
 
-            // Los conteos de productos se completan cuando exista el catálogo.
             var response = new HealthResponse(
                 HealthReport.ComputeStatus(database, llmConfigured),
                 database,
                 llmConfigured,
                 llm.Value.Provider,
-                ProductsIndexed: 0,
-                ProductsTotal: 0);
+                chatProviders,
+                ProductsIndexed: counts?.Indexed ?? 0,
+                ProductsTotal: counts?.Total ?? 0);
 
             // 503 sin base: el healthcheck de docker compose necesita distinguirlo.
             return database
@@ -71,21 +84,31 @@ public static class HealthEndpoints
         return app;
     }
 
-    private static async Task<bool> CanConnectAsync(
-        NpgsqlDataSource dataSource, ILogger logger, CancellationToken cancellationToken)
+    private static async Task<(int Indexed, int Total)?> ReadCatalogCountsAsync(
+        NpgsqlDataSource dataSource, string embeddingModel, int dimensions, ILogger logger, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(DatabaseCheckTimeout);
         try
         {
-            await using var command = dataSource.CreateCommand("SELECT 1");
-            await command.ExecuteScalarAsync(timeout.Token);
-            return true;
+            await using var command = dataSource.CreateCommand("""
+                SELECT count(e.product_id)::int, count(*)::int
+                FROM products p
+                LEFT JOIN product_embeddings e
+                    ON e.product_id = p.product_id AND e.model = @model AND e.dimensions = @dimensions
+                WHERE p.active
+                """);
+            command.Parameters.AddWithValue("model", embeddingModel);
+            command.Parameters.AddWithValue("dimensions", dimensions);
+            await using var reader = await command.ExecuteReaderAsync(timeout.Token);
+            await reader.ReadAsync(timeout.Token);
+            return (reader.GetInt32(0), reader.GetInt32(1));
         }
-        catch (Exception ex) when (ex is NpgsqlException or OperationCanceledException or TimeoutException)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+            ex is (NpgsqlException or OperationCanceledException or TimeoutException))
         {
             logger.LogWarning(ex, "Database health check failed");
-            return false;
+            return null;
         }
     }
 }

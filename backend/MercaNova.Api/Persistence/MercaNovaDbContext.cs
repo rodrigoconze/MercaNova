@@ -1,6 +1,8 @@
+using MercaNova.Api.Assistant;
 using MercaNova.Api.Cart;
 using MercaNova.Api.Catalog;
 using MercaNova.Api.Checkout;
+using MercaNova.Api.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace MercaNova.Api.Persistence;
@@ -25,9 +27,15 @@ public sealed class MercaNovaDbContext(DbContextOptions<MercaNovaDbContext> opti
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<OrderAllocation> OrderAllocations => Set<OrderAllocation>();
+    public DbSet<ProductEmbedding> ProductEmbeddings => Set<ProductEmbedding>();
+    internal DbSet<Conversation> Conversations => Set<Conversation>();
+    internal DbSet<ConversationMessage> ConversationMessages => Set<ConversationMessage>();
+    internal DbSet<AgentRun> AgentRuns => Set<AgentRun>();
+    internal DbSet<AgentStep> AgentSteps => Set<AgentStep>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.HasPostgresExtension("vector");
         modelBuilder.HasSequence<long>(OrderNumbers.SequenceName);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(MercaNovaDbContext).Assembly);
         // Las fechas son DateTime en UTC: Npgsql las mapea a timestamptz y rechaza Kind distinto de Utc.

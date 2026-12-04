@@ -1,3 +1,4 @@
+using MercaNova.Api.Assistant;
 using MercaNova.Api.Cart;
 using MercaNova.Api.Catalog;
 using MercaNova.Api.Checkout;
@@ -6,6 +7,7 @@ using MercaNova.Api.Configuration;
 using MercaNova.Api.Importer;
 using MercaNova.Api.Observability;
 using MercaNova.Api.Persistence;
+using MercaNova.Api.Search;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -32,8 +34,10 @@ var connectionString = builder.Configuration.GetConnectionString("Default")
 builder.Services.AddPersistenceModule(connectionString);
 builder.Services.AddImporterModule(builder.Configuration);
 builder.Services.AddCatalogModule();
+builder.Services.AddSearchModule();
 builder.Services.AddCartModule();
 builder.Services.AddCheckoutModule();
+builder.Services.AddAssistantModule(builder.Configuration);
 
 // Un body mal formado responde 400 en todos los entornos. En Development Minimal APIs lanza una
 // excepción por defecto, que terminaría en un 500.
@@ -62,6 +66,7 @@ await app.InitializeDatabaseAsync();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseRateLimiter();
 
 app.MapHealthEndpoints();
 
@@ -70,6 +75,7 @@ var api = app.MapGroup("/api").RequireSession();
 api.MapCatalogEndpoints();
 api.MapCartEndpoints();
 api.MapCheckoutEndpoints();
+api.MapAssistantEndpoints();
 
 app.Run();
 

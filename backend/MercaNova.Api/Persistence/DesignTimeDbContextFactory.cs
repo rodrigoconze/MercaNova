@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
+using Pgvector.EntityFrameworkCore;
 
 namespace MercaNova.Api.Persistence;
 
@@ -14,7 +15,7 @@ internal sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<M
         var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default")
             ?? "Host=localhost;Database=mercanova_design;Username=design;Password=design";
         var options = new DbContextOptionsBuilder<MercaNovaDbContext>()
-            .UseNpgsql(connectionString)
+            .UseNpgsql(connectionString, options => options.UseVector())
             .Options;
         return new MercaNovaDbContext(options);
     }

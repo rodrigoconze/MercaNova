@@ -20,7 +20,11 @@ public sealed record ProductFilter(
     string? BrandId = null,
     decimal? MinPrice = null,
     decimal? MaxPrice = null,
-    bool InStockOnly = false);
+    bool InStockOnly = false,
+    IReadOnlyList<ProductSpecFilter>? Specs = null,
+    string? ExcludedBrandId = null);
+
+public sealed record ProductSpecFilter(string Name, string? Value, decimal? Min, decimal? Max);
 
 /// <summary>Query string de GET /api/products, tal como llega (todo opcional).</summary>
 public sealed record ProductListQuery(

@@ -47,6 +47,11 @@ public static class ProductQueries
             products = products.Where(p => p.BrandId == brandId);
         }
 
+        if (filter.ExcludedBrandId is { } excludedBrandId)
+        {
+            products = products.Where(p => p.BrandId != excludedBrandId);
+        }
+
         if (filter.MinPrice is { } min)
         {
             products = products.Where(p => p.Price!.CurrentPrice >= min);
@@ -60,6 +65,16 @@ public static class ProductQueries
         if (filter.InStockOnly)
         {
             products = products.Where(p => p.Inventory.Sum(i => i.AvailableQty) > 0);
+        }
+
+        foreach (var spec in filter.Specs ?? [])
+        {
+            var pattern = spec.Value is null ? null : EscapeLike(spec.Value);
+            products = products.Where(product => product.Specs.Any(value =>
+                value.AttributeName == spec.Name &&
+                (pattern == null || (value.ValueText != null && EF.Functions.ILike(value.ValueText, pattern, @"\"))) &&
+                (spec.Min == null || value.ValueNumber >= spec.Min) &&
+                (spec.Max == null || value.ValueNumber <= spec.Max)));
         }
 
         return products;

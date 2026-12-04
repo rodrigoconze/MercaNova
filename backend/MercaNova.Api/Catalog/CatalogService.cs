@@ -1,12 +1,14 @@
 using System.Diagnostics;
 using MercaNova.Api.Common;
 using MercaNova.Api.Persistence;
+using MercaNova.Api.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace MercaNova.Api.Catalog;
 
 /// <summary>Resultado del listado con el modo de búsqueda usado (header X-Search-Mode).</summary>
 public sealed record ProductSearchResult(ProductPageDto Page, string SearchMode);
+internal sealed record ComparisonProduct(ProductSummaryDto Summary, IReadOnlyList<SpecDto> Specs);
 
 public static class SearchModes
 {
@@ -19,7 +21,7 @@ public static class SearchModes
 /// Catálogo (RF-01 a RF-03): solo productos activos (regla 5), con precio y stock leídos de la base en
 /// cada consulta (regla 1).
 /// </summary>
-public sealed class CatalogService(MercaNovaDbContext db, ILogger<CatalogService> logger)
+public sealed class CatalogService(MercaNovaDbContext db, SemanticProductSearch semanticSearch, ILogger<CatalogService> logger)
 {
     /// <summary>Cantidad máxima de alternativas y accesorios en el detalle.</summary>
     public const int MaxRelated = 4;
@@ -58,22 +60,67 @@ public sealed class CatalogService(MercaNovaDbContext db, ILogger<CatalogService
             return ServiceError.Validation(errors, StatusCodes.Status400BadRequest);
         }
 
+        return await SearchAsync(filter, sort, page, pageSize, cancellationToken);
+    }
+
+    internal async Task<ProductSearchResult> SearchAsync(
+        ProductFilter filter, ProductSort sort, int page, int pageSize, CancellationToken cancellationToken,
+        string? provider = null, bool useSemantic = true)
+    {
         var started = Stopwatch.GetTimestamp();
-        var products = db.Products.AsNoTracking().ApplyFilter(filter);
+        var candidates = db.Products.AsNoTracking().ApplyFilter(filter with { Text = null });
+        var ranked = useSemantic && filter.Text is { } text
+            ? await semanticSearch.TryRankAsync(candidates, text, cancellationToken, provider)
+            : null;
+        var products = ranked is null
+            ? db.Products.AsNoTracking().ApplyFilter(filter)
+            : ranked.Select(match => match.Product);
         var total = await products.CountAsync(cancellationToken);
-        var pageIds = await products
-            .ApplySort(sort, filter.Text)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(p => p.ProductId)
-            .ToListAsync(cancellationToken);
+        var sortedIds = ranked is not null && sort == ProductSort.Relevance
+            ? ranked.OrderBy(match => match.Distance).ThenBy(match => match.Product.ProductId).Select(match => match.Product.ProductId)
+            : products.ApplySort(sort, filter.Text).Select(product => product.ProductId);
+        var offset = (long)(page - 1) * pageSize;
+        var pageIds = offset < total
+            ? await sortedIds.Skip((int)offset).Take(pageSize).ToListAsync(cancellationToken)
+            : [];
         var items = await LoadSummariesAsync(pageIds, cancellationToken);
-        var mode = filter.Text is null ? SearchModes.None : SearchModes.FullText;
+        var mode = ranked is not null ? SearchModes.Semantic : filter.Text is null ? SearchModes.None : SearchModes.FullText;
 
         logger.LogDebug(
             "Product search {SearchMode}: {ResultCount} of {Total} results in {ElapsedMs} ms",
             mode, items.Count, total, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         return new ProductSearchResult(new ProductPageDto(items, page, pageSize, total), mode);
+    }
+
+    internal async Task<string?> ResolveCategoryAsync(string category, CancellationToken cancellationToken)
+    {
+        var normal = category.ToLowerInvariant();
+        return await db.Categories.Where(c => c.CategoryId.ToLower() == normal || c.Name.ToLower() == normal)
+            .Select(c => c.CategoryId).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    internal async Task<string?> ResolveBrandAsync(string brand, CancellationToken cancellationToken)
+    {
+        var normal = brand.ToLowerInvariant();
+        return await db.Brands.Where(b => b.BrandId.ToLower() == normal || b.Name.ToLower() == normal)
+            .Select(b => b.BrandId).FirstOrDefaultAsync(cancellationToken);
+    }
+
+    internal async Task<List<string>> GetSpecNamesAsync(string? categoryId, CancellationToken cancellationToken) =>
+        await db.Products.Where(p => categoryId == null || p.CategoryId == categoryId)
+            .SelectMany(p => p.Specs.Select(s => s.AttributeName)).Distinct().OrderBy(name => name)
+            .ToListAsync(cancellationToken);
+
+    internal async Task<IReadOnlyList<ComparisonProduct>> GetComparisonProductsAsync(
+        IReadOnlyList<string> ids, CancellationToken cancellationToken)
+    {
+        var summaries = await LoadSummariesAsync(ids, cancellationToken);
+        var activeIds = summaries.Select(product => product.ProductId).ToArray();
+        var specs = await db.ProductSpecs.AsNoTracking().Where(spec => activeIds.Contains(spec.ProductId))
+            .ToListAsync(cancellationToken);
+        var byProduct = specs.ToLookup(spec => spec.ProductId);
+        return summaries.Select(summary => new ComparisonProduct(summary,
+            byProduct[summary.ProductId].Select(SpecDto.From).ToArray())).ToArray();
     }
 
     /// <summary>Detalle de un producto activo; un inactivo o inexistente responde 404 (regla 5).</summary>
@@ -121,7 +168,7 @@ public sealed class CatalogService(MercaNovaDbContext db, ILogger<CatalogService
     }
 
     /// <summary>Resúmenes de los productos activos indicados, en el mismo orden que <paramref name="ids"/>.</summary>
-    private async Task<IReadOnlyList<ProductSummaryDto>> LoadSummariesAsync(IReadOnlyList<string> ids, CancellationToken cancellationToken)
+    internal async Task<IReadOnlyList<ProductSummaryDto>> LoadSummariesAsync(IReadOnlyList<string> ids, CancellationToken cancellationToken)
     {
         if (ids.Count == 0)
         {

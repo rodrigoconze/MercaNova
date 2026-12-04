@@ -46,6 +46,7 @@ services:
       Ollama__ChatModel: ${OLLAMA_CHAT_MODEL:-llama3.1}
       Ollama__FallbackChatModel: ${OLLAMA_FALLBACK_CHAT_MODEL:-}
       Ollama__EmbeddingModel: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      Ollama__EmbeddingDimensions: ${OLLAMA_EMBEDDING_DIMENSIONS:-768}
       Agent__MaxSteps: ${AGENT_MAX_STEPS:-6}
       Agent__TurnTimeoutSeconds: ${AGENT_TURN_TIMEOUT_SECONDS:-45}
       Agent__HistoryMessages: ${AGENT_HISTORY_MESSAGES:-12}
@@ -53,9 +54,6 @@ services:
       - ./data:/data:ro
     ports:
       - "127.0.0.1:${API_PORT:-5000}:8080"
-    extra_hosts:
-      # Permite OLLAMA_BASE_URL=http://host.docker.internal:11434 (Ollama instalado en el host).
-      - "host.docker.internal:host-gateway"
 
   frontend:
     build: ./frontend

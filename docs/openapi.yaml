@@ -56,7 +56,7 @@ paths:
       tags: [Catalog]
       summary: Listado y búsqueda de productos
       description: |
-        `q` usa búsqueda semántica si hay embeddings y LLM disponibles; si no, full-text sobre nombre y descripciones
+        `q` usa búsqueda semántica si hay un índice completo de productos activos para el modelo y el LLM está disponible; si no, full-text sobre nombre y descripciones
         (en inglés, como el dataset) o un fragmento del nombre o la marca. El header X-Search-Mode indica cuál se usó.
         Los filtros se aplican en SQL sobre el precio y el stock actuales. Nunca incluye productos inactivos.
         Orden `relevance` (por defecto): con `q`, por relevancia de la búsqueda; sin `q`, primero los que tienen stock
@@ -352,6 +352,7 @@ paths:
     post:
       tags: [Assistant]
       summary: Nueva conversación
+      operationId: CreateConversation
       parameters: [ { $ref: '#/components/parameters/SessionId' } ]
       responses:
         '201':
@@ -369,6 +370,7 @@ paths:
     get:
       tags: [Assistant]
       summary: Mensajes visibles de la conversación (sin mensajes de tools)
+      operationId: GetConversationMessages
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - $ref: '#/components/parameters/ConversationId'
@@ -384,6 +386,8 @@ paths:
     post:
       tags: [Assistant]
       summary: Enviar mensaje al asistente (un turno del agente)
+      operationId: SendConversationMessage
+      description: "Hasta 12 mensajes por minuto por sesión. Se procesa un turno por conversación a la vez."
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - $ref: '#/components/parameters/ConversationId'
@@ -397,6 +401,10 @@ paths:
               properties:
                 text: { type: string, minLength: 1, maxLength: 1000 }
                 inputMode: { type: string, enum: [text, voice], default: text }
+                provider:
+                  type: string
+                  enum: [gemini, ollama]
+                  description: Proveedor del chat y de la búsqueda semántica para este turno. Si se omite, se usa LLM_PROVIDER.
       responses:
         '200':
           description: Respuesta del asistente (también en modo degradado, con `degraded=true`)
@@ -411,6 +419,7 @@ paths:
     get:
       tags: [Assistant]
       summary: Traza de un turno del agente
+      operationId: GetAgentRun
       parameters:
         - $ref: '#/components/parameters/SessionId'
         - { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -514,8 +523,12 @@ components:
         database: { type: boolean }
         llmConfigured: { type: boolean }
         llmProvider: { type: string, enum: [gemini, ollama] }
-        productsIndexed: { type: integer }
-        productsTotal: { type: integer }
+        chatProviders:
+          type: array
+          description: Proveedores de chat configurados en el servidor. No indica que el servicio remoto esté en línea.
+          items: { type: string, enum: [gemini, ollama] }
+        productsIndexed: { type: integer, description: "Productos activos con embeddings del proveedor, modelo y dimensiones configurados" }
+        productsTotal: { type: integer, description: Productos activos en el catálogo }
 
     Category:
       type: object
@@ -770,22 +783,23 @@ components:
         message: { type: string, description: Texto del asistente (ya pasado por guardrail de salida) }
         products:
           type: array
-          description: Tarjetas armadas por el backend a partir de productIds del structured output
+          description: Tarjetas con datos actuales de la base a partir de los IDs verificados del turno
           items: { $ref: '#/components/schemas/ProductSummary' }
         clarificationQuestion: { type: [string, 'null'] }
         comparison: { oneOf: [ { $ref: '#/components/schemas/Comparison' }, { type: 'null' } ] }
-        cartChanged: { type: boolean, description: true si el agente ejecutó add_to_cart en este turno }
+        cartChanged: { type: boolean, description: true si add_to_cart modificó el carrito en este turno }
         cart: { $ref: '#/components/schemas/Cart' }
-        degraded: { type: boolean, description: true si el LLM no estuvo disponible }
+        degraded: { type: boolean, description: true si el turno terminó con una respuesta de contingencia }
 
     AgentRun:
       type: object
       properties:
         runId: { type: string, format: uuid }
         conversationId: { type: string, format: uuid }
+        provider: { type: string, enum: [gemini, ollama] }
         model: { type: string }
         status: { type: string, enum: [completed, degraded, failed] }
-        stopReason: { type: string, enum: [final_answer, max_steps, repeated_tool_call, timeout, unrecoverable_error] }
+        stopReason: { type: string, enum: [final_answer, max_steps, repeated_tool_call, timeout, unrecoverable_error, invalid_output] }
         inputTokens: { type: integer }
         outputTokens: { type: integer }
         latencyMs: { type: integer }

@@ -51,4 +51,15 @@ public sealed class OllamaOptions
     public string ChatModel { get; set; } = "llama3.1";
     public string? FallbackChatModel { get; set; }
     public string EmbeddingModel { get; set; } = "nomic-embed-text";
+    public int EmbeddingDimensions { get; set; } = 768;
+
+    public Uri? Endpoint =>
+        Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? uri
+            : null;
+
+    public bool IsChatConfigured => Endpoint is not null && !string.IsNullOrWhiteSpace(ChatModel);
+
+    public bool IsConfigured => IsChatConfigured && !string.IsNullOrWhiteSpace(EmbeddingModel) && EmbeddingDimensions > 0;
 }

@@ -38,13 +38,16 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
   - `gemini` (por defecto), con `Google.GenAI`: chat `gemini-4-hydrogen`, fallback `gemini-3.5-flash-lite`, embeddings `gemini-embedding-2`.
   - `ollama`, con `OllamaSharp`: un modelo local de chat con soporte de tools y uno de embeddings. Se levanta con un perfil opcional de Docker Compose.
 - **Justificación:** el agente solo depende de las abstracciones, y cada proveedor es un adaptador chico registrado por inyección de dependencias. Esto también permite usar un cliente falso y determinístico en los tests del agente.
-- **Embeddings por proveedor:** cada modelo de embeddings tiene otra dimensión y otro espacio vectorial, así que no se mezclan. La tabla `product_embeddings` usa la clave (`product_id`, `model`) y la búsqueda filtra por el modelo configurado. Cambiar de proveedor implica reindexar los 360 productos una vez.
+- El chat permite elegir el proveedor en cada turno sin reiniciar la conversación. El proveedor elegido se usa para el chat y la búsqueda semántica, y los reintentos quedan dentro de ese proveedor. `LLM_PROVIDER` sigue definiendo la opción inicial del chat y el proveedor del catálogo y de la indexación al arrancar.
+- **Embeddings por proveedor:** los modelos de embeddings pueden tener dimensiones y espacios vectoriales distintos. La tabla `product_embeddings` usa la clave (`product_id`, `model`). Las claves de Ollama llevan el prefijo `ollama:` para separar ambos proveedores aun si el modelo tiene el mismo nombre. La búsqueda filtra por esa clave y por las dimensiones configuradas. Cambiar de proveedor requiere generar los embeddings de los productos activos para ese modelo si todavía no existen.
 - **Trade-offs:** una capa de abstracción más y dos configuraciones para probar. Ollama no transcribe audio, así que la voz depende de Gemini (D14). Los modelos locales chicos usan peor los tools y son más lentos sin GPU; la comparación entre proveedores se mide con los evals (D16).
 
 ### D4. Estrategia de búsqueda (RAG)
 - **Problema:** las consultas llegan en español y en lenguaje natural, los textos del catálogo están en inglés y hay restricciones duras (precio, stock).
 - **Alternativas:** (a) solo filtros; (b) solo búsqueda semántica; (c) filtros SQL + ranking semántico; (d) poner todo el catálogo en el contexto del modelo.
 - **Decisión:** (c). El modelo extrae los filtros como argumentos tipados de la tool `search_products` y escribe la consulta en inglés. El backend aplica primero los filtros (producto activo, categoría, precio actual, stock, specs) y después ordena por similitud coseno.
+- Las búsquedas con filtros explícitos pueden omitir el texto y ordenar por precio. Si se incluye texto en una búsqueda ordenada por precio, PostgreSQL exige la coincidencia textual antes de ordenar. En Ollama, una solicitud autocontenida de la notebook más barata con USB-C se resuelve directamente con la ficha `USB-C Charging`, stock y precio de PostgreSQL. Ante requisitos adicionales se conserva el flujo general del agente.
+- Para listados de notebooks con tamaño explícito, Ollama extrae los filtros de marca, exclusión, presupuesto y orden en una llamada con esquema JSON. Los rangos y exclusiones expresados en una consulta autocontenida y reconocida por el backend se respetan incluso si el modelo clasifica mal el pedido. PostgreSQL aplica los filtros y se devuelven las tarjetas con precio y stock actuales. Una consulta que requiere otras acciones sigue por el loop general.
 - **Justificación:** el presupuesto y el stock no pueden depender de un "parecido semántico": recomendar algo sin stock o fuera de presupuesto es justamente el error a evitar. Escribir la consulta en inglés resuelve la diferencia de idioma.
 - **Por qué no (d):** costo, latencia y ruido en cada turno, y el precio quedaría congelado dentro del prompt.
 - **Trade-offs:** si el modelo elige mal un filtro, puede dejar afuera resultados. Si no hay resultados, la tool lo informa y sugiere relajar los filtros. Los evals miden la precisión de los filtros. Sin LLM, el buscador del catálogo usa la búsqueda de texto completo de PostgreSQL (configuración `english`, sobre nombre y descripciones) con los mismos filtros, y además acepta un fragmento del nombre o la marca, para que funcionen modelos parciales. Esa búsqueda no entiende español ni sinónimos (por ejemplo, "noise cancelling" no encuentra productos descritos como "ANC"): es justamente lo que resuelve la búsqueda semántica.
@@ -62,6 +65,7 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 - **Decisión:** (b), con un loop propio sobre `IChatClient`, sin la invocación automática de funciones del SDK.
 - **Justificación:** el orden de los pasos no es fijo, que es el caso en el que conviene un agente. Un loop propio da control explícito sobre el máximo de pasos, la validación y los permisos de cada tool, la traza y las condiciones de parada.
 - **Condiciones de parada:** respuesta final, máximo de 6 llamadas al modelo por turno, la misma tool con los mismos argumentos dos veces seguidas, error no recuperable o timeout del turno (45 s). El motivo queda registrado en `stop_reason`.
+- La última llamada disponible se reserva para cerrar el turno con los resultados verificados o pedir una aclaración. Si se rechaza la salida y no se puede corregir, el turno queda degradado con `invalid_output`.
 - **Reintentos y fallback:** 2 reintentos con backoff exponencial ante errores 429, 5xx o timeout; después se usa el modelo de fallback. Si también falla, el asistente responde que no está disponible y sugiere el buscador del catálogo; el resto de la aplicación sigue funcionando.
 - **Trade-offs:** más código propio que el loop automático del SDK, a cambio de control y trazabilidad.
 
@@ -80,10 +84,10 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 - **Problema:** el modelo no debe presentar como hechos datos que no vienen del sistema (RF-18).
 - **Decisión:**
   - La respuesta final tiene un esquema JSON: `{ message, productIds[], clarificationQuestion?, comparison? }`.
-  - Las tarjetas de producto las arma el frontend consultando la API, así que el precio y el stock que ve el usuario nunca salen del texto del modelo.
+  - El backend vuelve a leer los datos de los productos con IDs verificados y devuelve las tarjetas en `AssistantReply.products`. El frontend muestra esos datos de la API.
   - **Guardrail de salida determinístico:** todo `productId` tiene que haber aparecido en un resultado de tool, y todo monto en USD del mensaje tiene que coincidir con un precio devuelto por una tool. Si falla, se le pide una corrección al modelo; si vuelve a fallar, se quita el dato y se registra en la traza.
   - El prompt indica afirmar solo datos que aparezcan en resultados de tools.
-  - Si el proveedor no admite structured output junto con tools en la misma llamada, la respuesta final se implementa como una tool `respond(...)` con el mismo esquema.
+  - Los dos proveedores comparten el esquema y las validaciones de `respond(...)`. Al corregir o cerrar un turno sin más pasos de búsqueda, Ollama recibe ese esquema en el campo nativo `format`. El modelo puede pedir que se incluya la comparación, cuya tabla se obtiene de `compare_products`.
 - **Alternativa descartada:** un segundo modelo que revise cada respuesta (LLM-as-judge). Se descarta en ejecución por costo y latencia; puede usarse en los evals.
 - **Trade-off:** el guardrail no detecta afirmaciones cualitativas inventadas (por ejemplo, "es muy cómodo"). Eso se controla con el prompt y se mide con los evals.
 
@@ -137,6 +141,7 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 ### D15. Observabilidad
 - **Alternativas:** (a) OpenTelemetry con collector y Jaeger; (b) logs estructurados y trazas propias en tablas.
 - **Decisión:** (b). Logs JSON con `ILogger` y tablas `agent_runs` / `agent_steps` (paso, tool, argumentos, resultado resumido, latencia, tokens, error y motivo de parada). Un panel en el chat muestra la traza de cada respuesta.
+- El evento de cierre incluye proveedor, modelo, estado y motivo de parada. Las consultas que se resolvieron con el catálogo sin invocar el modelo registran `catalog` como origen de la respuesta.
 - **Justificación:** da logs y trazas sin sumar dos contenedores, y deja evidencia consultable de cada ejecución del agente.
 - **Trade-off:** no es un estándar. OpenTelemetry queda como mejora futura; Microsoft.Extensions.AI ya lo soporta.
 
@@ -155,7 +160,7 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 
 ### D18. Importación del dataset
 - **Problema:** cargar el dataset provisto de forma reproducible y detectar inconsistencias.
-- **Decisión:** al iniciar, el backend aplica las migraciones y, si la base está vacía, importa el Excel montado desde `data/` (con ClosedXML). Después genera los embeddings si hay un proveedor configurado; si no, quedan pendientes.
+- **Decisión:** al iniciar, el backend aplica las migraciones y, si la base está vacía, importa el Excel montado desde `data/` (con ClosedXML). Después genera en segundo plano los embeddings pendientes de productos activos si hay un proveedor de embeddings configurado. El catálogo usa búsqueda de texto hasta que se completa el índice.
 - **Validaciones:** ids únicos, relaciones válidas, `available = on_hand − reserved` y specs vacías guardadas como nulas. Si una validación falla, la importación se detiene con un error claro.
 - **Normalización:**
   - El dataset escribe `None` en `value_text` para 37 specs sin valor (`Water Resistance`, `Backlight`). Se guardan como nulas, es decir "sin dato".

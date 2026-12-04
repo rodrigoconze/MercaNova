@@ -23,6 +23,8 @@ public static class ErrorCodes
     public const string PriceChanged = "PRICE_CHANGED";
     public const string InsufficientStockAtWarehouse = "INSUFFICIENT_STOCK_AT_WAREHOUSE";
     public const string RateLimited = "RATE_LIMITED";
+    public const string ConversationNotFound = "CONVERSATION_NOT_FOUND";
+    public const string AgentRunNotFound = "AGENT_RUN_NOT_FOUND";
     public const string EmptyTranscription = "EMPTY_TRANSCRIPTION";
     public const string TranscriptionUnavailable = "TRANSCRIPTION_UNAVAILABLE";
 }

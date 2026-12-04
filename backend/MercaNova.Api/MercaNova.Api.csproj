@@ -3,6 +3,10 @@
   <ItemGroup>
     <PackageReference Include="Npgsql" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Pgvector.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="Google.GenAI" />
+    <PackageReference Include="OllamaSharp" />
     <PackageReference Include="ClosedXML" />
     <!-- Solo para `dotnet ef` (migraciones); no se publica. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
@@ -14,6 +18,10 @@
   <ItemGroup>
     <InternalsVisibleTo Include="MercaNova.Tests.Unit" />
     <InternalsVisibleTo Include="MercaNova.Tests.Integration" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assistant/Skills/*.md" />
   </ItemGroup>
 
 </Project>
