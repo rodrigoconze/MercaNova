@@ -15,6 +15,7 @@ Gemini (y opcionalmente Ollama) forma parte del producto: es el modelo del asist
 - **Análisis:** lectura de la letra y del material del curso; perfilado del dataset para encontrar inconsistencias (productos inactivos, sin stock, nombres repetidos, specs vacías, subcategorías de auriculares que contradicen las specs).
 - **Diseño:** generación de ideas y redacción inicial de la arquitectura, las decisiones de diseño, el modelo de datos y el contrato de la API. El equipo resolvió las cuestiones de negocio y aprobó el diseño antes de empezar a implementar.
 - **Código y tests:** implementación del backend, el frontend, la configuración de Docker y los tests, de forma incremental.
+- **Verificación en el navegador:** el agente recorre los flujos de la interfaz (catálogo, carrito, checkout y órdenes, incluidos casos de error como un cambio de precio antes de confirmar) en un Chrome headless controlado con Puppeteer y revisa las capturas. El script es de uso local y no forma parte del repositorio.
 - **Verificación de versiones:** búsqueda en la documentación oficial de las versiones de .NET, Angular, PostgreSQL, pgvector, los paquetes y los modelos de Gemini.
 - **Documentación:** redacción inicial del README, `AGENTS.md`, las skills y este documento.
 

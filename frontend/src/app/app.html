@@ -1,29 +1,68 @@
-<header class="topbar">
-  <a class="brand" routerLink="/">MercaNova</a>
-  <nav aria-label="Principal">
-    <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Inicio</a>
-  </nav>
+<a
+  href="#contenido"
+  class="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-10 focus:rounded focus:bg-white focus:px-3 focus:py-2"
+  >Saltar al contenido</a
+>
+<header class="bg-brand-900 text-white">
+  <div class="mx-auto flex max-w-6xl flex-wrap items-center gap-6 px-4 py-3">
+    <a routerLink="/" class="text-xl font-bold">MercaNova</a>
+    <nav aria-label="Principal" class="flex flex-1 flex-wrap items-center gap-4 text-sm">
+      <a
+        routerLink="/"
+        routerLinkActive="underline"
+        [routerLinkActiveOptions]="{ exact: true }"
+        class="hover:underline focus-visible:outline-2 focus-visible:outline-white"
+        >Catálogo</a
+      >
+      <a
+        routerLink="/orders"
+        routerLinkActive="underline"
+        class="hover:underline focus-visible:outline-2 focus-visible:outline-white"
+        >Mis órdenes</a
+      >
+      <a
+        routerLink="/cart"
+        routerLinkActive="underline"
+        class="ml-auto inline-flex items-center gap-2 rounded-md bg-white/10 px-3 py-1.5 hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-white"
+      >
+        Carrito
+        <span
+          class="rounded-full bg-white px-2 text-xs font-bold text-brand-900"
+          aria-live="polite"
+        >
+          <span class="sr-only">unidades: </span>{{ cartCount() }}
+        </span>
+      </a>
+    </nav>
+  </div>
 </header>
 
-<main>
+<main id="contenido" class="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
   <router-outlet />
 </main>
 
-<footer class="status" aria-live="polite">
-  @switch (api().kind) {
-    @case ('loading') {
-      <span>Conectando con la API…</span>
-    }
-    @case ('unreachable') {
-      <span class="bad">API no disponible</span>
-    }
-    @case ('ready') {
-      @if (health(); as h) {
-        <span [class.ok]="h.status === 'ok'" [class.warn]="h.status !== 'ok'">
-          API: {{ h.status }} · Base: {{ h.database ? 'conectada' : 'sin conexión' }} ·
-          Asistente ({{ h.llmProvider }}): {{ h.llmConfigured ? 'configurado' : 'no configurado' }}
-        </span>
+<app-toaster />
+
+<footer class="border-t border-slate-200 px-4 py-2 text-xs" aria-live="polite">
+  <div class="mx-auto max-w-6xl">
+    @switch (api().kind) {
+      @case ('loading') {
+        <span>Conectando con la API…</span>
+      }
+      @case ('unreachable') {
+        <span class="text-stock-out">API no disponible</span>
+      }
+      @case ('ready') {
+        @if (health(); as h) {
+          <span
+            [class.text-stock-in]="h.status === 'ok'"
+            [class.text-stock-low]="h.status !== 'ok'"
+          >
+            API: {{ h.status }} · Base: {{ h.database ? 'conectada' : 'sin conexión' }} · Asistente
+            ({{ h.llmProvider }}): {{ h.llmConfigured ? 'configurado' : 'no configurado' }}
+          </span>
+        }
       }
     }
-  }
+  </div>
 </footer>
