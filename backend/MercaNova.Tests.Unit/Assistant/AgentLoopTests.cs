@@ -128,14 +128,6 @@ public class AgentLoopTests
     }
 
     [Theory]
-    [InlineData("quiero una laptop con usb-c, la mas barata", true)]
-    [InlineData("¿Cuál es la notebook más económica con USB-C?", true)]
-    [InlineData("quiero una laptop con usb-c, la más barata y con HDMI", false)]
-    [InlineData("busco una laptop con usb-c, la más barata hasta 500", false)]
-    public void CheapestUsbCLaptop_MatchesOnlyStandaloneRequests(string text, bool expected) =>
-        Assert.Equal(expected, SearchProductsTool.CheapestUsbCLaptop(text) is not null);
-
-    [Theory]
     [InlineData("Cuesta USD -10")]
     [InlineData("Cuesta U$S 10")]
     [InlineData("Cuesta 1 234,50 USD")]
@@ -149,6 +141,8 @@ public class AgentLoopTests
 
     [Theory]
     [InlineData("Agregá el segundo", true)]
+    [InlineData("Quiero agregar el segundo al carrito", true)]
+    [InlineData("¿Podés agregar ese al carrito?", true)]
     [InlineData("Agregá ese", true)]
     [InlineData("Añadí dos auriculares al carrito", true)]
     [InlineData("Agregá ese al carrito, pero no lo compres", true)]
@@ -156,8 +150,20 @@ public class AgentLoopTests
     [InlineData("No agregues ese al carrito", false)]
     [InlineData("¿Cuánto sale si lo agrego al carrito?", false)]
     [InlineData("Agregá una explicación", false)]
+    [InlineData("quiero agregar una unidad mas de Aether Studio 16 32/2048", true)]
     public void IsExplicitRequest_OnlyAcceptsDirectAddCommands(string text, bool expected) =>
         Assert.Equal(expected, AddToCartTool.IsExplicitRequest(text));
+
+    [Theory]
+    [InlineData("quiero una unidad de Aether", "set")]
+    [InlineData("quitá una unidad del Aether", "decrease")]
+    public void ParseCartEdit_UnderstandsSingularUnit(string text, string operation)
+    {
+        var request = Assert.IsType<CartEditRequest>(CartEditRequest.Read(text));
+        Assert.Equal(operation, request.Operation);
+        Assert.Equal(1, request.Quantity);
+        Assert.Equal("Aether", request.Name);
+    }
 
     private static Func<ChatResponse> Final(string text, params string[] ids) =>
         Call(AgentOutput.Name, new Dictionary<string, object?> { ["message"] = text, ["productIds"] = ids });

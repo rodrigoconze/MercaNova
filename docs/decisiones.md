@@ -46,8 +46,8 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 - **Problema:** las consultas llegan en español y en lenguaje natural, los textos del catálogo están en inglés y hay restricciones duras (precio, stock).
 - **Alternativas:** (a) solo filtros; (b) solo búsqueda semántica; (c) filtros SQL + ranking semántico; (d) poner todo el catálogo en el contexto del modelo.
 - **Decisión:** (c). El modelo extrae los filtros como argumentos tipados de la tool `search_products` y escribe la consulta en inglés. El backend aplica primero los filtros (producto activo, categoría, precio actual, stock, specs) y después ordena por similitud coseno.
-- Las búsquedas con filtros explícitos pueden omitir el texto y ordenar por precio. Si se incluye texto en una búsqueda ordenada por precio, PostgreSQL exige la coincidencia textual antes de ordenar. En Ollama, una solicitud autocontenida de la notebook más barata con USB-C se resuelve directamente con la ficha `USB-C Charging`, stock y precio de PostgreSQL. Ante requisitos adicionales se conserva el flujo general del agente.
-- Para listados de notebooks con tamaño explícito, Ollama extrae los filtros de marca, exclusión, presupuesto y orden en una llamada con esquema JSON. Los rangos y exclusiones expresados en una consulta autocontenida y reconocida por el backend se respetan incluso si el modelo clasifica mal el pedido. PostgreSQL aplica los filtros y se devuelven las tarjetas con precio y stock actuales. Una consulta que requiere otras acciones sigue por el loop general.
+- Las búsquedas con filtros explícitos pueden omitir el texto y ordenar por precio. Si se incluye texto en una búsqueda ordenada por precio, PostgreSQL exige la coincidencia textual antes de ordenar.
+- Ollama clasifica el turno mediante un esquema JSON y extrae los argumentos de `search_products` cuando el usuario solicita una búsqueda. Se reutilizan las mismas validaciones, los filtros SQL y la búsqueda semántica cuando corresponda. Un plan de búsqueda válido devuelve las tarjetas verificadas en el mismo turno. Comparaciones, detalles, acciones de carrito y solicitudes que requieren explicación siguen por el loop general.
 - **Justificación:** el presupuesto y el stock no pueden depender de un "parecido semántico": recomendar algo sin stock o fuera de presupuesto es justamente el error a evitar. Escribir la consulta en inglés resuelve la diferencia de idioma.
 - **Por qué no (d):** costo, latencia y ruido en cada turno, y el precio quedaría congelado dentro del prompt.
 - **Trade-offs:** si el modelo elige mal un filtro, puede dejar afuera resultados. Si no hay resultados, la tool lo informa y sugiere relajar los filtros. Los evals miden la precisión de los filtros. Sin LLM, el buscador del catálogo usa la búsqueda de texto completo de PostgreSQL (configuración `english`, sobre nombre y descripciones) con los mismos filtros, y además acepta un fragmento del nombre o la marca, para que funcionen modelos parciales. Esa búsqueda no entiende español ni sinónimos (por ejemplo, "noise cancelling" no encuentra productos descritos como "ANC"): es justamente lo que resuelve la búsqueda semántica.
@@ -75,25 +75,36 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 | `search_products` | lectura | filtros SQL + ranking semántico; devuelve precio y stock leídos de la base en el momento | categorías y specs validadas contra la base; solo productos activos; hasta 5 resultados |
 | `get_product_details` | lectura | specs ("sin dato" si faltan), precio y stock actuales, garantía, devoluciones, alternativas y accesorios | el producto tiene que existir y estar activo |
 | `compare_products` | lectura | tabla de atributos tomada de la base, con los faltantes marcados | entre 2 y 4 productos |
+| `get_cart` | lectura | líneas, subtotal y problemas actuales del carrito | lee la sesión de la request y no recibe argumentos |
 | `add_to_cart` | escritura acotada | agrega un producto al carrito de la sesión | solo si el usuario lo pidió; producto activo, cantidad entre 1 y 10 y no mayor al stock disponible; reversible desde la interfaz |
+| `edit_cart_item` | escritura acotada | fija la cantidad total, resta unidades o quita una línea de la sesión | exige que el pedido explícito coincida con la operación, la cantidad y el producto identificado por el backend. Fijar un total puede agregar un producto activo ausente. Las restas se calculan con el carrito bloqueado |
+| `undo_cart_change` | escritura acotada | restaura la cantidad anterior del último cambio de carrito del chat | requiere pedido explícito, carrito en la misma revisión y stock vigente si restaura unidades. La sesión y el cambio se recuperan en el backend |
+
+Las llamadas de función se ejecutan a través del registro de tools. Las tools de carrito delegan en `CartService`, que valida las cantidades, consulta el stock y aplica el cambio dentro de la transacción de la sesión. Para pedidos explícitos, el flujo de carrito construye la llamada estructurada y usa el mismo despachador que recibe las llamadas del modelo.
 
 - **No existe una tool para crear órdenes.** La compra solo se registra desde el checkout, con confirmación explícita del usuario (D13).
+- Tras verificar un carrito con productos y sin problemas, el asistente puede ofrecer el botón **Iniciar compra**. El checkout se abre en el panel del chat y solicita los datos de contacto y entrega uno por uno.
+- El formulario del chat envía los datos directamente a la API de checkout y muestra sus errores. La interfaz pide un preview y exige el botón **Confirmar compra** para crear la orden. Los datos de checkout quedan fuera del historial conversacional y del modelo.
 - El agente nunca recibe ids de sesión ni de carrito como argumentos: el backend los toma de la request, así que el modelo no puede operar sobre el carrito de otro usuario.
 
 ### D8. Structured Outputs y guardrails de salida
 - **Problema:** el modelo no debe presentar como hechos datos que no vienen del sistema (RF-18).
 - **Decisión:**
-  - La respuesta final tiene un esquema JSON: `{ message, productIds[], clarificationQuestion?, comparison? }`.
+  - La respuesta final tiene un esquema JSON: `{ message, productIds[], clarificationQuestion?, comparison?, nextAction? }`. El backend valida `nextAction` contra el carrito antes de ofrecer revisar el carrito o abrir el checkout del chat.
   - El backend vuelve a leer los datos de los productos con IDs verificados y devuelve las tarjetas en `AssistantReply.products`. El frontend muestra esos datos de la API.
   - **Guardrail de salida determinístico:** todo `productId` tiene que haber aparecido en un resultado de tool, y todo monto en USD del mensaje tiene que coincidir con un precio devuelto por una tool. Si falla, se le pide una corrección al modelo; si vuelve a fallar, se quita el dato y se registra en la traza.
   - El prompt indica afirmar solo datos que aparezcan en resultados de tools.
   - Los dos proveedores comparten el esquema y las validaciones de `respond(...)`. Al corregir o cerrar un turno sin más pasos de búsqueda, Ollama recibe ese esquema en el campo nativo `format`. El modelo puede pedir que se incluya la comparación, cuya tabla se obtiene de `compare_products`.
+  - Para las consultas de stock por ID, el agregado de un producto identificado, la lectura del carrito y la continuación al checkout, Ollama puede devolver un plan estructurado. El backend valida los argumentos, ejecuta las tools registradas y construye la respuesta desde sus resultados.
+  - Las preguntas directas sobre las funciones del asistente reciben una guía fija. Para un pedido de compra por nombre, el backend primero verifica coincidencias textuales en el catálogo activo. Si encuentra variantes, las muestra y pide que el usuario elija.
+  - Las preguntas sobre las categorías se responden con el mismo listado del catálogo. El usuario puede escribir una de esas categorías para ver sus productos.
+  - En una búsqueda nueva, el backend contrasta el sentido de un límite de precio explícito al final del pedido con el plan de Ollama. Por ejemplo, «mayores a 1000» aplica un mínimo de USD 1000,01 y «que no valga más de 1000 dólares» aplica un máximo de USD 1000.
 - **Alternativa descartada:** un segundo modelo que revise cada respuesta (LLM-as-judge). Se descarta en ejecución por costo y latencia; puede usarse en los evals.
 - **Trade-off:** el guardrail no detecta afirmaciones cualitativas inventadas (por ejemplo, "es muy cómodo"). Eso se controla con el prompt y se mide con los evals.
 
 ### D9. Skills del producto
 - **Problema:** procedimientos repetibles (recomendar, comparar, sin stock, aclarar) sin un prompt monolítico.
-- **Decisión:** cuatro archivos versionados en `backend/MercaNova.Api/Assistant/Skills/` (`recommend`, `compare`, `out-of-stock`, `clarify`). Como suman menos de 2.000 tokens, se incluyen todos en el prompt de sistema.
+- **Decisión:** seis archivos versionados en `backend/MercaNova.Api/Assistant/Skills/` (`recommend`, `compare`, `out-of-stock`, `clarify`, `cart`, `purchase`). Se incluyen en el prompt de sistema. `cart` distingue sumar, restar, fijar el total y quitar una línea. `purchase` guía las consultas de stock y el paso al formulario de compra.
 - **Justificación:** cada procedimiento se puede leer, revisar y evaluar por separado, y cada caso de los evals indica qué skill ejercita. `out-of-stock` usa las relaciones del dataset para proponer alternativas reales.
 - **Trade-off:** con muchas skills convendría cargarlas bajo demanda.
 
@@ -105,6 +116,17 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 ### D11. Estado y memoria
 - **Problema:** continuidad dentro de una conversación ("el segundo", "agregá ese").
 - **Decisión:** la conversación se guarda por sesión. En cada turno, el contexto incluye el prompt de sistema con las skills, un resumen del carrito, los últimos 12 mensajes y los ids y nombres de los productos ya mostrados (no los resultados completos de las tools). No hay memoria de largo plazo.
+- La clasificación inicial de Ollama usa el mensaje actual y sabe si hay una búsqueda con filtro de pantalla. El loop general usa el contexto completo previsto para el turno.
+- Para refinar una búsqueda, el backend recupera el último conjunto de filtros validados dentro del historial de esa conversación y aplica los cambios. Se conservan los filtros explícitos y se vuelve a leer precio y stock de PostgreSQL. Una búsqueda nueva parte de sus propios filtros.
+- **Nuevo chat** descarta la conversación activa de la pestaña y crea otra en el siguiente envío. El carrito sigue asociado a la sesión y la conversación anterior conserva su registro en el backend.
+- Pedir recomendaciones para agregar algo al carrito abre una búsqueda y espera una elección explícita. La lista conserva sus posiciones al agregar una opción o consultar el carrito dentro de la conversación.
+- Si un agregado explícito requiere aclarar el producto, se conserva la cantidad en el chat durante esa aclaración. Resolverla consume el pedido. Un cambio de tema deja atrás la selección pendiente.
+- Para restar «la unidad que agregaste», se recupera el ID de la última mutación exitosa del carrito en el historial del chat si fue un agregado. La conversación y la sesión delimitan la referencia.
+- Para «deshacé el último cambio», se recupera el cambio de carrito más reciente registrado en el chat, incluso después de otras consultas. Se puede deshacer una vez y los cambios posteriores al carrito por otros medios invalidan la operación. Esta memoria aplica a modificaciones del carrito.
+- Si una búsqueda menciona pesos, se pide un presupuesto en USD. En búsquedas por categoría con un límite o rango explícito, el chat guarda el presupuesto durante esa aclaración para que el usuario pueda confirmar que las cifras eran en dólares sin repetirlas.
+- Una comparación incompleta conserva dentro del chat el producto elegido y las opciones numeradas disponibles. En cada turno se vuelve a verificar el catálogo. Una tarea nueva cierra la selección pendiente y puede resolverse en la misma conversación.
+- Un mensaje puede nombrar varios productos para comparar. Si alguno tiene varias coincidencias, se pide elegir su variante por posición o código y se conservan los demás productos ya identificados y el orden de la comparación.
+- Si el usuario elige una categoría para comparar, el asistente lee sus atributos y valores registrados en productos activos. Los filtros sucesivos conservan la categoría y los criterios anteriores. El detalle de una opción se vuelve a leer del catálogo y los campos vacíos se muestran como «sin dato».
 - **Justificación:** el estado de la conversación es necesario; la memoria entre conversaciones no aporta al caso. Recortar el historial controla costo y ruido.
 - **Trade-off:** en conversaciones largas se pierde el detalle del principio.
 
@@ -142,7 +164,7 @@ Decisiones técnicas y de alcance que dan forma a la solución. Cada decisión t
 ### D15. Observabilidad
 - **Alternativas:** (a) OpenTelemetry con collector y Jaeger; (b) logs estructurados y trazas propias en tablas.
 - **Decisión:** (b). Logs JSON con `ILogger` y tablas `agent_runs` / `agent_steps` (paso, tool, argumentos, resultado resumido, latencia, tokens, error y motivo de parada). Un panel en el chat muestra la traza de cada respuesta.
-- El evento de cierre incluye proveedor, modelo, estado y motivo de parada. Las consultas que se resolvieron con el catálogo sin invocar el modelo registran `catalog` como origen de la respuesta.
+- El evento de cierre incluye proveedor, modelo, estado y motivo de parada. La traza distingue la extracción inicial de filtros de las llamadas del loop general.
 - **Justificación:** da logs y trazas sin sumar dos contenedores, y deja evidencia consultable de cada ejecución del agente.
 - **Trade-off:** no es un estándar. OpenTelemetry queda como mejora futura; Microsoft.Extensions.AI ya lo soporta.
 

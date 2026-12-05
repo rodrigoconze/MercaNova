@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using MercaNova.Api.Cart;
 using MercaNova.Api.Catalog;
+using MercaNova.Api.Common;
 using Microsoft.Extensions.AI;
 
 namespace MercaNova.Api.Assistant.Tools;
@@ -13,13 +14,21 @@ internal interface IAssistantTool
 }
 
 internal sealed record ToolContext(Guid SessionId, string UserText, IReadOnlyDictionary<string, ProductSummaryDto> Products,
-    bool CartChanged, string? Provider = null);
+    bool CartChanged, string? Provider = null, string? RequestedProductId = null, string? LastAddedProductId = null,
+    CartChange? UndoChange = null);
 
 internal sealed record ToolResult(object Payload, IReadOnlyList<ProductSummaryDto> Products, string Summary,
-    object? TraceArgs = null, ComparisonDto? Comparison = null, CartDto? Cart = null, string? Error = null)
+    object? TraceArgs = null, ComparisonDto? Comparison = null, CartDto? Cart = null, string? Error = null,
+    CartDto? CartView = null, IReadOnlyList<SpecDto>? Specifications = null, string? UserError = null)
 {
     public static ToolResult Rejected(string message, string code = "invalid_arguments") =>
         new(new { error = message }, [], "Rejected", Error: code);
+
+    public static ToolResult CartRejected(ServiceError error)
+    {
+        var message = error.Errors?.Values.SelectMany(values => values).FirstOrDefault() ?? error.Detail ?? error.Title;
+        return Rejected(message, error.Code) with { UserError = message };
+    }
 }
 
 internal static class ToolArguments

@@ -260,7 +260,7 @@ public sealed class OrderService(
         // 6. Orden, preview usado y carrito vacío, todo en la misma transacción.
         db.Orders.Add(order);
         preview.UsedAt = now;
-        cart!.UpdatedAt = now;
+        cart!.MarkChanged(now);
         await db.SaveChangesAsync(cancellationToken);
         await db.CartItems.Where(i => i.CartId == cart.CartId).ExecuteDeleteAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

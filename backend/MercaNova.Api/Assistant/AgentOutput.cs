@@ -6,7 +6,8 @@ using Microsoft.Extensions.AI;
 
 namespace MercaNova.Api.Assistant;
 
-internal sealed partial record AgentOutput(string? Message, List<string>? ProductIds, string? ClarificationQuestion, bool? Comparison)
+internal sealed partial record AgentOutput(string? Message, List<string>? ProductIds, string? ClarificationQuestion,
+    bool? Comparison, string? NextAction = null)
 {
     public const string Name = "respond";
     public static AIFunctionDeclaration Declaration { get; } = ToolArguments.Declare(Name,
@@ -15,12 +16,14 @@ internal sealed partial record AgentOutput(string? Message, List<string>? Produc
         {"type":"object","required":["message","productIds"],"properties":{
         "message":{"type":"string","minLength":1,"maxLength":2000},
         "productIds":{"type":"array","maxItems":10,"items":{"type":"string"}},
-        "clarificationQuestion":{"type":"string","maxLength":300},"comparison":{"type":"boolean"}}}
+        "clarificationQuestion":{"type":"string","maxLength":300},"comparison":{"type":"boolean"},
+        "nextAction":{"type":"string","enum":["cart","checkout"]}}}
         """);
 
     internal bool HasValidShape =>
         Message is { Length: > 0 and <= 2000 } && !string.IsNullOrWhiteSpace(Message) &&
-        ProductIds is { Count: <= 10 } && ClarificationQuestion?.Length is not > 300;
+        ProductIds is { Count: <= 10 } && ClarificationQuestion?.Length is not > 300 &&
+        NextAction is null or "cart" or "checkout";
 
     public bool IsGrounded(IReadOnlyDictionary<string, ProductSummaryDto> products, IReadOnlySet<decimal> prices, ComparisonDto? comparison) =>
         HasValidShape && ProductIds!.All(id => ToolArguments.ValidId(id) && products.ContainsKey(id)) &&

@@ -10,9 +10,9 @@ internal sealed partial class AddToCartTool(CartService cart) : IAssistantTool
     private sealed record AddArgs(string? ProductId, int? Quantity);
 
     public AIFunctionDeclaration Declaration { get; } = ToolArguments.Declare(Name,
-        "Add one previously verified product to the current session's cart only after a direct request to add it. This tool cannot create orders.",
+        "Increase the quantity of one verified product in the current cart on an explicit add request. Quantity is the number of units to add, not the final total.",
         """
-        {"type":"object","required":["productId","quantity"],"properties":{
+        {"type":"object","required":["productId","quantity"],"additionalProperties":false,"properties":{
           "productId":{"type":"string","minLength":1,"maxLength":80},
           "quantity":{"type":"integer","minimum":1,"maximum":10}}}
         """);
@@ -31,6 +31,11 @@ internal sealed partial class AddToCartTool(CartService cart) : IAssistantTool
         }
 
         var productId = args!.ProductId!;
+        if (context.RequestedProductId is { } requestedId && productId != requestedId)
+        {
+            return ToolResult.Rejected("Add only the product referenced in the request.", "product_mismatch");
+        }
+
         if (!context.Products.ContainsKey(productId))
         {
             return ToolResult.Rejected("Verify this product with a catalog tool in the current turn before adding it.", "unverified_product");
@@ -39,7 +44,7 @@ internal sealed partial class AddToCartTool(CartService cart) : IAssistantTool
         var result = await cart.AddItemAsync(context.SessionId, new AddCartItemRequest(productId, args.Quantity), cancellationToken);
         if (result.Value is not { } updated)
         {
-            return ToolResult.Rejected(result.Error!.Detail ?? result.Error.Title, result.Error.Code);
+            return ToolResult.CartRejected(result.Error!);
         }
 
         var line = updated.Lines.FirstOrDefault(item => item.Product.ProductId == productId);
@@ -49,15 +54,68 @@ internal sealed partial class AddToCartTool(CartService cart) : IAssistantTool
 
     internal static bool IsExplicitRequest(string text) =>
         AddCommand().IsMatch(text.Trim()) && !Negation().IsMatch(text) &&
-        (CartTarget().IsMatch(text) || ProductReferenceTarget().IsMatch(text));
+        (CartTarget().IsMatch(text) || ProductReferenceTarget().IsMatch(text) ||
+            UnitsPrefix().IsMatch(AddCommand().Replace(text, "", 1).Trim()));
 
-    [GeneratedRegex(@"^(?:(?:por favor|please)[, ]+)?(?:agreg[aá](?:me|lo|la)?|agregue|añad[eéí](?:me|lo|la)?|sum[aá](?:me|lo|la)?|pon[eé](?:me|lo|la)?|add)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    internal static (string Name, int Quantity)? ReadNamedRequest(string text)
+    {
+        if (!IsExplicitRequest(text))
+        {
+            return null;
+        }
+
+        var target = CartTarget().Replace(AddCommand().Replace(text, "", 1), "")
+            .Trim(' ', '.', '?', '!', ',');
+        var quantity = 1;
+        var number = QuantityPrefix().Match(target);
+        if (number.Success)
+        {
+            quantity = CartQuantity.Read(number.Groups["quantity"].Value);
+            target = target[number.Length..];
+        }
+
+        return (ComparisonMemory.IsPositionSelection(target) ? target : ShoppingRequest.ProductName(target), quantity);
+    }
+
+    internal static string? ResumeRequest(string text, int quantity)
+    {
+        var choice = ProductClarification().Match(text);
+        var reference = choice.Success ? choice.Groups["name"].Value.Trim(' ', '.', '?', '!') : text.Trim();
+        var isCode = ComparisonMemory.IsCodeSelection(reference);
+        if (reference.Length is < 1 or > 120 ||
+            (!choice.Success && !isCode && !ComparisonMemory.IsPositionSelection(reference)))
+        {
+            return null;
+        }
+
+        if (isCode)
+        {
+            reference = ComparisonMemory.SelectionName(reference);
+        }
+        return $"Agregá {quantity} unidades de {reference} al carrito";
+    }
+
+    [GeneratedRegex(@"^\s*(?:de\s+(?:este|ese)\s+producto|me\s+refiero\s+a|el\s+producto\s+es)\s*:?\s+(?<name>[^\r\n]+)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ProductClarification();
+
+    private const string ExplicitUnits = @"(?<quantity>" + CartQuantity.NumberPattern +
+        @")\s+(?:unidad(?:es)?(?:\s+m[aá]s)?|m[aá]s)\s+del?\s+";
+
+    [GeneratedRegex("^" + ExplicitUnits, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UnitsPrefix();
+
+    [GeneratedRegex("^(?:" + ExplicitUnits + @"|(?<quantity>[0-9]+)\s+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex QuantityPrefix();
+
+    [GeneratedRegex(@"^\s*¿?(?:(?:por favor|please)[, ]+)?(?:(?:quiero|necesito|pod[eé]s|puedes)\s+(?:agregar|añadir|sumar|poner)|agreg[aá](?:me|lo|la)?|agregue|añad[eéí](?:me|lo|la)?|sum[aá](?:me|lo|la)?|pon[eé](?:me|lo|la)?|add)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AddCommand();
 
     [GeneratedRegex(@"\b(?:al carrito|a mi carrito|to (?:my |the )?cart)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CartTarget();
 
-    [GeneratedRegex(@"\b(?:ese|esa|este|esta|el (?:primero|segundo|tercero|cuarto)|it|the (?:first|second|third|fourth)|MN-[A-Z0-9]+-[0-9]+)\s*(?:por favor|please)?[.!\s]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\b(?:ese|esa|este|esta|(?:el|la)\s+(?:" + ComparisonMemory.Ordinal + @")(?:\s+(?:" +
+        ComparisonMemory.ChoiceNoun + @"))?|it|the (?:first|second|third|fourth|fifth)|MN-[A-Z0-9]+-[0-9]+)\s*(?:por favor|please)?[.!\s]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ProductReferenceTarget();
 
     [GeneratedRegex(@"\b(?:no|nunca|jamás|never|not)\s+(?:(?:lo|la|los|las|me)\s+)?(?:agreg\w*|añad\w*|sum\w*|pon\w*|add)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

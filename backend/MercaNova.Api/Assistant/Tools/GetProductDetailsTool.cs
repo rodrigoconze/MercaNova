@@ -42,6 +42,6 @@ internal sealed class GetProductDetailsTool(CatalogService catalog) : IAssistant
             product.WarrantyMonths, product.ReturnDays,
             alternatives = product.Alternatives.Select(ToolArguments.ProductFacts),
             accessories = product.Accessories.Select(ToolArguments.ProductFacts),
-        }, [summary, .. related], "Product details found", new { productId = id });
+        }, [summary, .. related], "Product details found", new { productId = id }, Specifications: product.Specs);
     }
 }

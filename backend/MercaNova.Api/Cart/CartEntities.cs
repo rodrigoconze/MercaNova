@@ -17,6 +17,14 @@ public sealed class ShoppingCart
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public List<CartItem> Items { get; set; } = [];
+
+    internal void MarkChanged(DateTime now)
+    {
+        // PostgreSQL guarda timestamps con precisión de microsegundos.
+        const int ticksPerMicrosecond = 10;
+        var storedNow = now.AddTicks(-(now.Ticks % ticksPerMicrosecond));
+        UpdatedAt = storedNow > UpdatedAt ? storedNow : UpdatedAt.AddTicks(ticksPerMicrosecond);
+    }
 }
 
 public sealed class CartItem

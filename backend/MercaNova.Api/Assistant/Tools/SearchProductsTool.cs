@@ -1,12 +1,12 @@
 using MercaNova.Api.Catalog;
 using Microsoft.Extensions.AI;
-using System.Text.RegularExpressions;
 
 namespace MercaNova.Api.Assistant.Tools;
 
-internal sealed partial class SearchProductsTool(CatalogService catalog) : IAssistantTool
+internal sealed class SearchProductsTool(CatalogService catalog) : IAssistantTool
 {
     internal const string Name = "search_products";
+    internal const string UnknownBrand = "unknown_brand";
 
     private sealed record SearchArgs(string? Query, string? Category, string? Brand, decimal? MinPrice, decimal? MaxPrice,
         bool? InStockOnly, int? Limit, List<SpecArgs?>? SpecFilters, string? Sort, string? ExcludeBrand);
@@ -30,6 +30,46 @@ internal sealed partial class SearchProductsTool(CatalogService catalog) : IAssi
           }}}
         }}
         """);
+
+    internal async Task<ToolResult> FindNameMatchesAsync(string name, CancellationToken cancellationToken,
+        IReadOnlyList<string>? preferredIds = null)
+    {
+        var preferred = preferredIds is { Count: > 0 } ? await catalog.LoadSummariesAsync(preferredIds, cancellationToken) : [];
+        var products = Match(preferred, name);
+        if (products.Length == 0)
+        {
+            var result = await catalog.SearchAsync(new ProductFilter(Text: name), ProductSort.Relevance, 1, 5,
+                cancellationToken, useSemantic: false);
+            products = Match(result.Page.Items, name);
+        }
+
+        return new ToolResult(new { products = products.Select(ToolArguments.ProductFacts) }, products,
+            $"{products.Length} verified name matches");
+    }
+
+    private static ProductSummaryDto[] Match(IEnumerable<ProductSummaryDto> products, string name)
+    {
+        var matches = products.Where(product => product.Name.Contains(name, StringComparison.OrdinalIgnoreCase) ||
+            product.Sku.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var exact = matches.Where(product => product.Name.Equals(name, StringComparison.OrdinalIgnoreCase) ||
+            product.Sku.Equals(name, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return exact.Length > 0 ? exact : matches;
+    }
+
+    internal async Task<CatalogAttributeContext?> DescribeCategoryAsync(string category, CancellationToken cancellationToken)
+    {
+        var categories = await catalog.GetCategoriesAsync(cancellationToken);
+        var match = categories.FirstOrDefault(item => item.CategoryId.Equals(category, StringComparison.OrdinalIgnoreCase) ||
+            item.Name.Equals(category, StringComparison.OrdinalIgnoreCase));
+        return match is null ? null : new CatalogAttributeContext(match.CategoryId, match.Name,
+            await catalog.GetAttributeOptionsAsync(match.CategoryId, cancellationToken));
+    }
+
+    internal Task<IReadOnlyList<CategoryDto>> GetCategoriesAsync(CancellationToken cancellationToken) =>
+        catalog.GetCategoriesAsync(cancellationToken);
+
+    internal Task<IReadOnlyList<ProductSummaryDto>> ReadProductsAsync(IReadOnlyList<string> ids, CancellationToken cancellationToken) =>
+        catalog.LoadSummariesAsync(ids, cancellationToken);
 
     public async Task<ToolResult> ExecuteAsync(IDictionary<string, object?>? arguments, ToolContext context, CancellationToken cancellationToken)
     {
@@ -60,7 +100,7 @@ internal sealed partial class SearchProductsTool(CatalogService catalog) : IAssi
             brandId = await catalog.ResolveBrandAsync(args.Brand.Trim(), cancellationToken);
             if (brandId is null)
             {
-                return ToolResult.Rejected("Unknown brand. Use an exact catalog brand name or omit the brand filter.");
+                return ToolResult.Rejected("Unknown brand. Use an exact catalog brand name or omit the brand filter.", UnknownBrand);
             }
         }
 
@@ -118,21 +158,8 @@ internal sealed partial class SearchProductsTool(CatalogService catalog) : IAssi
             result.SearchMode,
             hint = products.Count == 0 ? "No matches. Ask which constraint can be relaxed." : null,
         }, products, $"{products.Count} matches ({result.SearchMode})",
-            new { categoryId, brandId, excludedBrandId, args.MinPrice, args.MaxPrice, limit, inStockOnly, args.Sort, specs });
+            new CatalogSearchMemory(categoryId, brandId, excludedBrandId,
+                args.MinPrice, args.MaxPrice, limit, inStockOnly, args.Sort, [.. specs]));
     }
 
-    internal static Dictionary<string, object?>? CheapestUsbCLaptop(string text) =>
-        CheapestUsbCLaptopPattern().IsMatch(text)
-            ? new Dictionary<string, object?>
-            {
-                ["category"] = "Laptops",
-                ["sort"] = "price_asc",
-                ["limit"] = 1,
-                ["specFilters"] = new[] { new { name = "USB-C Charging", value = "Yes" } },
-            }
-            : null;
-
-    // Solo aplica a una consulta autocontenida. No descarta filtros adicionales ni referencias al historial.
-    [GeneratedRegex(@"^\s*¿?(?:(?:quiero|busco|necesito)\s+(?:comprar\s+)?(?:una\s+)?|cu[aá]l\s+es\s+la\s+)?(?:laptop|notebook|port[aá]til)\s+(?:(?:m[aá]s\s+(?:barata|econ[oó]mica))\s+con\s+usb[- ]?c|con\s+usb[- ]?c(?:\s*,\s*|\s+)(?:la\s+)?m[aá]s\s+(?:barata|econ[oó]mica))[?.!\s]*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex CheapestUsbCLaptopPattern();
 }

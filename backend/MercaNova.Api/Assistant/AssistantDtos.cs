@@ -22,7 +22,8 @@ public sealed record AssistantReply(
     string? ClarificationQuestion = null,
     ComparisonDto? Comparison = null,
     bool CartChanged = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CartDto? Cart = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CartDto? Cart = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextAction = null);
 
 public sealed record AgentRunDto(Guid RunId, Guid ConversationId, string Provider, string Model,
     string Status, string StopReason, long InputTokens, long OutputTokens, long LatencyMs, IReadOnlyList<AgentStepDto> Steps);

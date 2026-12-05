@@ -107,9 +107,24 @@ public sealed class CatalogService(MercaNovaDbContext db, SemanticProductSearch 
     }
 
     internal async Task<List<string>> GetSpecNamesAsync(string? categoryId, CancellationToken cancellationToken) =>
-        await db.Products.Where(p => categoryId == null || p.CategoryId == categoryId)
+        await db.Products.Where(p => p.Active && (categoryId == null || p.CategoryId == categoryId))
             .SelectMany(p => p.Specs.Select(s => s.AttributeName)).Distinct().OrderBy(name => name)
             .ToListAsync(cancellationToken);
+
+    internal async Task<IReadOnlyList<CatalogAttribute>> GetAttributeOptionsAsync(string categoryId, CancellationToken cancellationToken)
+    {
+        var values = await db.Products.AsNoTracking().Where(product => product.Active && product.CategoryId == categoryId)
+            .SelectMany(product => product.Specs)
+            .Where(spec => spec.ValueText != null || spec.ValueNumber != null)
+            .Select(spec => new { spec.AttributeName, spec.ValueText, spec.ValueNumber, spec.Unit })
+            .Distinct().ToListAsync(cancellationToken);
+        return values.GroupBy(value => value.AttributeName).OrderBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => new CatalogAttribute(group.Key,
+                group.Select(value => value.ValueText).OfType<string>().Where(text => !string.IsNullOrWhiteSpace(text))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).Take(8).ToArray(),
+                group.Any(value => value.ValueNumber is not null),
+                group.Select(value => value.Unit).FirstOrDefault(unit => !string.IsNullOrWhiteSpace(unit)))).ToArray();
+    }
 
     internal async Task<IReadOnlyList<ComparisonProduct>> GetComparisonProductsAsync(
         IReadOnlyList<string> ids, CancellationToken cancellationToken)

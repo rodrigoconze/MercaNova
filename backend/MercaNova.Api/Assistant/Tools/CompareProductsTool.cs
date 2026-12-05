@@ -52,7 +52,7 @@ internal sealed class CompareProductsTool(CatalogService catalog) : IAssistantTo
         }, summaries, $"{ids.Count} products compared", new { productIds = ids }, comparison);
     }
 
-    private static string? FormatSpec(SpecDto spec)
+    internal static string? FormatSpec(SpecDto spec)
     {
         var value = spec.ValueText ?? spec.ValueNumber?.ToString(CultureInfo.InvariantCulture);
         return value is not null && !string.IsNullOrWhiteSpace(spec.Unit) ? $"{value} {spec.Unit}" : value;

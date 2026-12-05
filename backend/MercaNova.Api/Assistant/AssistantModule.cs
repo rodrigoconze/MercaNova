@@ -17,6 +17,9 @@ internal static class AssistantModule
         services.AddScoped<IAssistantTool, GetProductDetailsTool>();
         services.AddScoped<IAssistantTool, CompareProductsTool>();
         services.AddScoped<IAssistantTool, AddToCartTool>();
+        services.AddScoped<IAssistantTool, EditCartItemTool>();
+        services.AddScoped<IAssistantTool, UndoCartChangeTool>();
+        services.AddScoped<IAssistantTool, GetCartTool>();
         services.AddScoped<AgentModel>();
         services.AddScoped<AgentLoop>();
         services.AddScoped<ConversationService>();

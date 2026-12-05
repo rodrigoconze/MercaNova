@@ -16,6 +16,9 @@ public sealed record CartDto(IReadOnlyList<CartLineDto> Lines, int ItemCount, de
 {
     public const string Usd = "USD";
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal CartChange? Change { get; init; }
+
     public static CartDto Empty { get; } = new([], 0, 0m, Usd);
 
     public static CartDto From(IReadOnlyList<CartLineDto> lines) =>
@@ -25,3 +28,5 @@ public sealed record CartDto(IReadOnlyList<CartLineDto> Lines, int ItemCount, de
 public sealed record AddCartItemRequest(string? ProductId, int? Quantity);
 
 public sealed record UpdateCartItemRequest(int? Quantity);
+
+internal sealed record CartChange(Guid CartId, string ProductId, int BeforeQuantity, int AfterQuantity, DateTime Revision);

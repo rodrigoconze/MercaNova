@@ -798,8 +798,12 @@ components:
           items: { $ref: '#/components/schemas/ProductSummary' }
         clarificationQuestion: { type: [string, 'null'] }
         comparison: { oneOf: [ { $ref: '#/components/schemas/Comparison' }, { type: 'null' } ] }
-        cartChanged: { type: boolean, description: true si add_to_cart modificó el carrito en este turno }
+        cartChanged: { type: boolean, description: true si una herramienta modificó el carrito en este turno }
         cart: { $ref: '#/components/schemas/Cart' }
+        nextAction:
+          type: string
+          enum: [cart, checkout]
+          description: Acción sugerida. El valor checkout habilita el formulario de compra dentro del chat. La orden requiere una confirmación explícita.
         degraded: { type: boolean, description: true si el turno terminó con una respuesta de contingencia }
 
     AgentRun:

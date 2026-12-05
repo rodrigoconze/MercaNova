@@ -85,6 +85,7 @@ public static class CatalogNames
 
 /// <summary>Schema Category.</summary>
 public sealed record CategoryDto(string CategoryId, string Name, IReadOnlyList<SubcategoryDto> Subcategories);
+internal sealed record CatalogAttribute(string Name, string[] TextValues, bool Numeric, string? Unit);
 
 public sealed record SubcategoryDto(string SubcategoryId, string Name);
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MercaNova.Api.Assistant.Tools;
 using MercaNova.Api.Cart;
 using MercaNova.Api.Catalog;
 using MercaNova.Api.Common;
@@ -104,17 +105,54 @@ internal sealed class ConversationService(
 
         var text = request.Text!.Trim();
         var startedAt = time.GetUtcNow().UtcDateTime;
-        var turn = await agent.RunAsync(conversationId, sessionId, text, context, provider, cancellationToken);
+        var previousSearch = provider == LlmProviders.Ollama && previous.Count > 0
+            ? await ReadLatestSearchAsync(conversationId, previous[0].CreatedAt, cancellationToken)
+            : null;
+        var latestChoices = dialogue.LastOrDefault(entry => entry.Reply is { Products.Count: > 0, CartChanged: false }).Reply
+            ?? dialogue.LastOrDefault(entry => entry.Reply is { Products.Count: > 0 }).Reply;
+        var latestProducts = latestChoices?.Products.Select(product => product.ProductId).ToArray();
+        var lastAssistant = dialogue.LastOrDefault(entry => entry.Row.Role == "assistant").Row;
+        var state = lastAssistant?.Reply is { } stored
+            ? JsonSerializer.Deserialize<ConversationState>(stored, JsonSerializerOptions.Web)
+            : null;
+        var lastAddedProductId = CartEditRequest.ReferencesLastAddition(text) &&
+            dialogue.LastOrDefault(entry => entry.Reply is { CartChanged: true }).Reply is { } lastMutation
+            ? await ReadAddedProductAsync(lastMutation.RunId, cancellationToken)
+            : null;
+        var undoChange = UndoCartChangeTool.IsExplicitRequest(text)
+            ? await ReadUndoChangeAsync(conversationId, cancellationToken)
+            : null;
+        var turn = await agent.RunAsync(conversationId, sessionId, text, context, provider, cancellationToken,
+            previousSearch, latestProducts, state?.PendingComparison, state?.PendingBudget, state?.PendingAddQuantity,
+            lastAddedProductId, undoChange);
 
         // Una desconexión del cliente no borra la traza de un turno que ya se ejecutó.
         using var saveTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var current = await LoadCurrentProductsAsync(turn.Reply.Products, saveTimeout.Token);
         var reply = RefreshProducts(turn.Reply, current);
         var run = turn.Run;
+        var replyDocument = JsonSerializer.SerializeToNode(reply, JsonSerializerOptions.Web)!.AsObject();
+        if (turn.PendingComparison is not null)
+        {
+            replyDocument["pendingComparison"] = JsonSerializer.SerializeToNode(turn.PendingComparison, JsonSerializerOptions.Web);
+        }
+        if (turn.PendingBudget is not null)
+        {
+            replyDocument["pendingBudget"] = turn.PendingBudget;
+        }
+        if (turn.PendingAddQuantity is not null)
+        {
+            replyDocument["pendingAddQuantity"] = turn.PendingAddQuantity;
+        }
+        if (reply.CartChanged && reply.Cart?.Change is { } change)
+        {
+            replyDocument["cartChange"] = JsonSerializer.SerializeToNode(change, JsonSerializerOptions.Web);
+        }
+
         db.ConversationMessages.AddRange(
             new ConversationMessage(Guid.NewGuid(), conversationId, "user", startedAt, text, mode, null),
             new ConversationMessage(Guid.NewGuid(), conversationId, "assistant", time.GetUtcNow().UtcDateTime,
-                null, null, JsonSerializer.Serialize(reply, JsonSerializerOptions.Web)));
+                null, null, replyDocument.ToJsonString()));
         db.AgentRuns.Add(new AgentRun(run.RunId, conversationId, run.Provider, run.Model, run.Status,
             run.StopReason, run.InputTokens, run.OutputTokens, run.LatencyMs, startedAt));
         db.AgentSteps.AddRange(run.Steps.Select(step => new AgentStep(run.RunId, step.StepNo, step.Kind,
@@ -150,6 +188,32 @@ internal sealed class ConversationService(
         return products.ToDictionary(product => product.ProductId);
     }
 
+    private async Task<CatalogSearchMemory?> ReadLatestSearchAsync(Guid conversationId, DateTime oldestMessage,
+        CancellationToken cancellationToken)
+    {
+        var lastArgs = await (from run in db.AgentRuns.AsNoTracking()
+            join step in db.AgentSteps.AsNoTracking() on run.RunId equals step.RunId
+            where run.ConversationId == conversationId && run.CreatedAt >= oldestMessage &&
+                step.ToolName == SearchProductsTool.Name && step.Error == null && step.Args != null
+            orderby run.CreatedAt descending, step.StepNo descending
+            select step.Args).FirstOrDefaultAsync(cancellationToken);
+        return lastArgs is null ? null : ToolArguments.ReadJson<CatalogSearchMemory>(lastArgs);
+    }
+
+    private async Task<CartChange?> ReadUndoChangeAsync(Guid conversationId, CancellationToken cancellationToken)
+    {
+        // El último cambio puede haberse producido antes del historial que se le pasa al modelo.
+        var stored = await db.Database.SqlQuery<string>($"""
+            SELECT reply::text AS "Value"
+            FROM messages
+            WHERE conversation_id = {conversationId} AND role = 'assistant'
+                AND reply->>'cartChanged' = 'true'
+            ORDER BY created_at DESC, message_id DESC
+            LIMIT 1
+            """).FirstOrDefaultAsync(cancellationToken);
+        return stored is null ? null : JsonSerializer.Deserialize<ConversationState>(stored, JsonSerializerOptions.Web)?.CartChange;
+    }
+
     private static AssistantReply RefreshProducts(AssistantReply reply, IReadOnlyDictionary<string, ProductSummaryDto> currentById)
     {
         var current = reply.Products.Where(product => currentById.ContainsKey(product.ProductId))
@@ -172,6 +236,19 @@ internal sealed class ConversationService(
 
     private static AssistantReply? ReadReply(ConversationMessage message) =>
         message.Reply is null ? null : JsonSerializer.Deserialize<AssistantReply>(message.Reply, JsonSerializerOptions.Web);
+
+    private async Task<string?> ReadAddedProductAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var args = await db.AgentSteps.AsNoTracking()
+            .Where(step => step.RunId == runId && step.ToolName == AddToCartTool.Name && step.Error == null)
+            .OrderByDescending(step => step.StepNo).Select(step => step.Args).FirstOrDefaultAsync(cancellationToken);
+        var id = args is null ? null : ToolArguments.ReadJson<AddedProduct>(args)?.ProductId;
+        return ToolArguments.ValidId(id) ? id : null;
+    }
+
+    private sealed record AddedProduct(string? ProductId, int? Quantity);
+    private sealed record ConversationState(ComparisonMemory? PendingComparison, string? PendingBudget, int? PendingAddQuantity,
+        CartChange? CartChange);
 
     private static ServiceError ConversationNotFound() =>
         ServiceError.NotFound(ErrorCodes.ConversationNotFound, "Conversación no encontrada");

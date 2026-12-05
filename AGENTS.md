@@ -68,7 +68,7 @@ Si un comando de esta lista cambia, actualizá esta sección.
 
 ## Agente del producto (Assistant)
 - Loop propio con `MaxSteps`, timeout por turno, reintentos con backoff, modelo de fallback y `stop_reason` registrado (D6).
-- Tools: `search_products`, `get_product_details`, `compare_products`, `add_to_cart`. Cada tool valida sus argumentos y recibe la sesión desde el contexto de la request, nunca como argumento del modelo (D7).
+- Tools: `search_products`, `get_product_details`, `compare_products`, `get_cart`, `add_to_cart`, `edit_cart_item`, `undo_cart_change`. Cada tool valida sus argumentos y recibe la sesión desde el contexto de la request, nunca como argumento del modelo (D7).
 - Respuesta final con structured output + guardrail de salida (D8). Las skills del producto están en `backend/MercaNova.Api/Assistant/Skills/*.md`.
 - Toda ejecución deja traza en `agent_runs` / `agent_steps` (D15).
 
