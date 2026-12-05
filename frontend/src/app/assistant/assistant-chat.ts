@@ -23,16 +23,32 @@ import { VoiceService } from '../core/api/voice.service';
 import { toApiError } from '../core/errors';
 import { SessionService, newUuid } from '../core/session';
 import { AssistantResponse } from './assistant-response';
+import { AssistantCheckout } from './assistant-checkout';
 import { VoiceRecorder, VoiceRecording } from './voice-recorder';
 
 export type AssistantAvailability = 'checking' | 'ready' | 'unavailable';
 type HistoryState = 'idle' | 'loading' | 'ready' | 'failed';
+type VoiceState = 'idle' | 'permission' | 'recording' | 'preparing' | 'transcribing';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VOICE_ACTION: Record<VoiceState, string> = {
+  idle: 'Usar micrófono',
+  permission: 'Cancelar solicitud de micrófono',
+  recording: 'Detener y transcribir',
+  preparing: 'Cancelar preparación de audio',
+  transcribing: 'Cancelar transcripción',
+};
+const VOICE_STATUS: Record<VoiceState, string> = {
+  idle: '',
+  permission: 'Esperando permiso…',
+  recording: 'Escuchando…',
+  preparing: 'Preparando audio…',
+  transcribing: 'Transcribiendo con Gemini…',
+};
 
 @Component({
   selector: 'app-assistant-chat',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, AssistantResponse],
+  imports: [RouterLink, AssistantResponse, AssistantCheckout],
   templateUrl: './assistant-chat.html',
   styleUrl: './assistant-chat.css',
 })
@@ -73,10 +89,21 @@ export class AssistantChat {
   protected readonly history = signal<HistoryState>('idle');
   protected readonly error = signal('');
   protected readonly coolingDown = signal(false);
-  protected readonly voiceState = signal<'idle' | 'permission' | 'recording' | 'transcribing'>('idle');
+  protected readonly voiceState = signal<VoiceState>('idle');
+  protected readonly voiceAction = computed(() => VOICE_ACTION[this.voiceState()]);
+  protected readonly voiceStatus = computed(() => VOICE_STATUS[this.voiceState()]);
   protected readonly voiceSupported = this.recorder.supported;
+  protected readonly checkoutActive = signal(false);
+  protected readonly checkoutBusy = signal(false);
+  protected readonly canStartNewChat = computed(
+    () => this.pending() === null && this.history() !== 'loading' && !this.checkoutBusy(),
+  );
   protected readonly canWrite = computed(
     () => this.availability() === 'ready' && this.history() === 'ready' && this.provider() !== null,
+  );
+  protected readonly canUseCartActions = computed(
+    () => this.canWrite() && this.pending() === null && this.voiceState() === 'idle' &&
+      !this.coolingDown() && this.draft().trim().length === 0,
   );
   protected readonly canSend = computed(
     () =>
@@ -124,11 +151,40 @@ export class AssistantChat {
   }
 
   protected close(restoreFocus = true): void {
+    if (this.checkoutBusy()) {
+      return;
+    }
+    this.checkoutActive.set(false);
     this.cancelVoice();
     this.open.set(false);
     if (restoreFocus) {
       afterNextRender(() => this.launcher()?.nativeElement.focus(), { injector: this.injector });
     }
+  }
+
+  protected startNewChat(): void {
+    if (!this.canStartNewChat()) {
+      return;
+    }
+
+    this.cancelVoice();
+    this.checkoutActive.set(false);
+    this.resetConversation();
+    this.updateDraft('');
+    this.error.set('');
+    this.history.set('ready');
+    this.focusComposer();
+  }
+
+  protected startCheckout(): void {
+    if (this.canUseCartActions()) {
+      this.checkoutActive.set(true);
+    }
+  }
+
+  protected finishCheckout(): void {
+    this.checkoutActive.set(false);
+    this.focusComposer();
   }
 
   protected loadHistory(): void {
@@ -183,7 +239,21 @@ export class AssistantChat {
     }
   }
 
-  protected async recordVoice(): Promise<void> {
+  protected handleVoiceAction(): void {
+    switch (this.voiceState()) {
+      case 'idle':
+        void this.recordVoice();
+        break;
+      case 'recording':
+        this.voiceState.set('preparing');
+        this.capture?.stop();
+        break;
+      default:
+        this.cancelVoice();
+    }
+  }
+
+  private async recordVoice(): Promise<void> {
     if (!this.canWrite() || !this.voiceConfigured() || !this.voiceSupported ||
         this.pending() !== null || this.voiceState() !== 'idle') {
       return;
@@ -195,7 +265,7 @@ export class AssistantChat {
     this.error.set('');
     this.voiceState.set('permission');
     try {
-      const capture = await this.recorder.start(signal);
+      const capture = await this.recorder.start(signal, () => this.voiceState.set('preparing'));
       signal.throwIfAborted();
       this.capture = capture;
       this.voiceState.set('recording');
@@ -225,19 +295,24 @@ export class AssistantChat {
     }
   }
 
-  protected stopVoice(): void {
-    this.capture?.stop();
-  }
-
-  protected cancelVoice(): void {
+  private cancelVoice(): void {
     this.voiceAbort?.abort();
     this.voiceAbort = null;
     this.capture = null;
     this.voiceState.set('idle');
   }
 
-  protected send(event: Event): void {
-    event.preventDefault();
+  protected addFromCard(productId: string): void {
+    if (!this.canUseCartActions()) {
+      return;
+    }
+
+    this.updateDraft(`Agregá ${productId} al carrito`);
+    this.send();
+  }
+
+  protected send(event?: Event): void {
+    event?.preventDefault();
     const provider = this.provider();
     if (!provider || !this.canSend()) {
       return;
@@ -340,7 +415,7 @@ export class AssistantChat {
     }
   }
 
-  private focusComposer(): void {
+  protected focusComposer(): void {
     afterNextRender(
       () => (this.canWrite() ? this.composer() : this.closeButton())?.nativeElement.focus(),
       { injector: this.injector },

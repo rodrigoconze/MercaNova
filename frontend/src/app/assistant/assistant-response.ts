@@ -14,6 +14,15 @@ import { AssistantTrace } from './assistant-trace';
 export class AssistantResponse {
   readonly reply = input.required<AssistantReply>();
   readonly productOpened = output<void>();
+  readonly commandsEnabled = input(false);
+  readonly addProduct = output<string>();
+  readonly addMore = output<void>();
+  readonly startCheckout = output<void>();
+  protected readonly canContinueCheckout = computed(() => {
+    const { nextAction, cart } = this.reply();
+    return nextAction === 'checkout' ||
+      (nextAction === 'cart' && !!cart?.itemCount && cart.lines.length > 0 && cart.lines.every((line) => !line.issue));
+  });
 
   private readonly productNames = computed(
     () => new Map(this.reply().products.map((product) => [product.productId, product.name])),

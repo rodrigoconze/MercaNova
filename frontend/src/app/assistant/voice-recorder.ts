@@ -18,7 +18,7 @@ export class VoiceRecorder {
     );
   }
 
-  async start(signal: AbortSignal): Promise<VoiceRecording> {
+  async start(signal: AbortSignal, onStopped: () => void): Promise<VoiceRecording> {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const release = () => stream.getTracks().forEach((track) => track.stop());
     let recorder: MediaRecorder;
@@ -63,6 +63,7 @@ export class VoiceRecorder {
         if (signal.aborted) {
           return;
         }
+        onStopped();
         try {
           const audio = await new Blob(chunks).arrayBuffer();
           const decoded = await new OfflineAudioContext(1, 1, SAMPLE_RATE).decodeAudioData(audio);

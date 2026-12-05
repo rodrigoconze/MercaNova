@@ -5,7 +5,7 @@ import {
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { Cart } from '../core/api/cart.models';
 import { CheckoutPreview } from '../core/api/checkout.models';
 import { ToastService } from '../shared/toast.service';
@@ -98,6 +98,46 @@ describe('CheckoutPage', () => {
   });
 
   afterEach(() => http.verify());
+
+  it('desde el chat pide datos y entrega en pasos, y espera la confirmación en la revisión', async () => {
+    vi.spyOn(TestBed.inject(ActivatedRoute).snapshot.queryParamMap, 'get').mockReturnValue('1');
+    fixture.destroy();
+    fixture = TestBed.createComponent(CheckoutPage);
+    fixture.detectChanges();
+    TestBed.tick();
+    http.expectOne('/api/cart').flush(cart);
+    http.expectOne('/api/warehouses').flush([]);
+    await render();
+
+    expect(el().textContent).toContain('Paso 1 de 3');
+    expect(el().querySelector('[formcontrolname="street"]')).toBeNull();
+    button('Continuar a entrega').click();
+    http.expectNone('/api/checkout/preview');
+
+    for (const [name, value] of Object.entries({
+      fullName: 'Ana Pérez', email: 'ana@example.com', phone: '099123456',
+    })) {
+      const input = el().querySelector<HTMLInputElement>(`[formcontrolname="${name}"]`)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+    }
+    button('Continuar a entrega').click();
+    await render();
+    expect(el().textContent).toContain('Paso 2 de 3');
+    const street = el().querySelector<HTMLInputElement>('[formcontrolname="street"]')!;
+    street.value = 'Av. 18 de Julio 1234';
+    street.dispatchEvent(new Event('input'));
+    button('Revisar la compra').click();
+    http.expectOne('/api/checkout/preview').flush(preview('p-guided'));
+    await render();
+    expect(el().textContent).toContain('Paso 3 de 3');
+    expect(el().textContent).toContain('Seguir comprando o agregar productos');
+    http.expectNone('/api/orders');
+    button('Confirmar compra').click();
+    const request = expectOrderRequest();
+    expect(request.request.body).toEqual({ previewId: 'p-guided', confirm: true });
+    request.flush({ orderNumber: 'MN-000042' });
+  });
 
   it('pide el resumen con los datos del formulario y muestra el total a confirmar', async () => {
     fillShipping();

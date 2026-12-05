@@ -108,12 +108,15 @@ describe('AssistantChat', () => {
     fixture.detectChanges();
     open();
     const composer = type('Busco');
-    const button = (label: string) =>
-      Array.from(host.querySelectorAll('button')).find((entry) => entry.textContent?.trim() === label)!;
+    const button = (label: string) => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
     button('Usar micrófono').click();
     await fixture.whenStable();
+    expect(button('Detener y transcribir').dataset['state']).toBe('recording');
+    expect(host.textContent).toContain('Escuchando');
     button('Detener y transcribir').click();
     await fixture.whenStable();
+    expect(button('Cancelar transcripción').dataset['state']).toBe('transcribing');
+    expect(host.textContent).toContain('Transcribiendo con Gemini');
 
     const transcription = http.expectOne('/api/voice/transcriptions');
     expect(transcription.request.headers.get('X-Session-Id')).toBe(sessionId);
@@ -140,8 +143,7 @@ describe('AssistantChat', () => {
     fixture.detectChanges();
     open();
     const composer = type('Mi borrador');
-    Array.from(host.querySelectorAll('button'))
-      .find((entry) => entry.textContent?.trim() === 'Usar micrófono')!.click();
+    host.querySelector<HTMLButtonElement>('[aria-label="Usar micrófono"]')!.click();
     await fixture.whenStable();
     expect(composer.value).toBe('Mi borrador');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('permiso del micrófono');
@@ -252,6 +254,44 @@ describe('AssistantChat', () => {
     http.expectOne({ method: 'POST', url: messagesUrl }).flush(reply);
   });
 
+  it('inicia una conversación vacía con el mismo modelo y crea otro historial al enviar', () => {
+    sessionStorage.setItem(storageKey, conversation.conversationId);
+    render();
+    open();
+    http.expectOne({ method: 'GET', url: messagesUrl }).flush([
+      { messageId: 'previous', role: 'user', text: 'Consulta anterior', createdAt: conversation.createdAt },
+    ]);
+    const model = host.querySelector<HTMLSelectElement>('select')!;
+    model.value = 'gemini';
+    model.dispatchEvent(new Event('change'));
+    const composer = type('Borrador anterior');
+    const newChat = Array.from(host.querySelectorAll('button')).find(
+      (button) => button.textContent?.trim() === 'Nuevo chat',
+    )!;
+    newChat.click();
+    fixture.detectChanges();
+
+    expect(composer.value).toBe('');
+    expect(host.textContent).not.toContain('Consulta anterior');
+    expect(sessionStorage.getItem(storageKey)).toBeNull();
+    expect(model.value).toBe('gemini');
+    http.expectNone('/api/conversations');
+
+    type('¿Qué puedo hacer?');
+    submit();
+    expect(newChat.disabled).toBe(true);
+    const newId = '99999999-9999-4999-8999-999999999999';
+    http.expectOne({ method: 'POST', url: '/api/conversations' }).flush({
+      ...conversation, conversationId: newId,
+    });
+    const sent = http.expectOne({ method: 'POST', url: `/api/conversations/${newId}/messages` });
+    expect(sent.request.body).toMatchObject({ text: '¿Qué puedo hacer?', provider: 'gemini' });
+    sent.flush(reply);
+    expect(sessionStorage.getItem(storageKey)).toBe(newId);
+    http.expectNone(messagesUrl);
+    http.expectNone('/api/cart');
+  });
+
   it('conserva el borrador y deshabilita el envío temporalmente ante un 429', () => {
     render();
     open();
@@ -335,6 +375,90 @@ describe('AssistantChat', () => {
     expect(host.textContent).toContain('El carrito se actualizó.');
     expect(host.querySelector('a[href="/"]')).not.toBeNull();
     http.expectNone('/api/cart');
+  });
+
+  it('ofrece el checkout y las opciones para seguir al mostrar un carrito disponible', () => {
+    render();
+    open();
+    type('Quiero continuar con la compra');
+    submit();
+    createConversation();
+    http.expectOne(messagesUrl).flush({
+      ...reply,
+      products: [],
+      comparison: null,
+      nextAction: 'cart',
+      cartChanged: false,
+      cart: {
+        lines: [{ product, quantity: 1, unitPrice: 85, lineTotal: 85 }],
+        itemCount: 1,
+        subtotal: 85,
+        currency: 'USD',
+      },
+    });
+    fixture.detectChanges();
+
+    const press = (label: string) => {
+      [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === label)!.click();
+      fixture.detectChanges();
+      TestBed.tick();
+    };
+    expect(host.querySelector('a[href^="/checkout"]')).toBeNull();
+    expect(host.textContent).toContain('Agregar más productos');
+    expect(host.textContent).toContain('Seguir comprando');
+    expect(host.textContent).toContain('Subtotal del carrito');
+    expect(host.textContent).toContain(product.name);
+    http.expectNone('/api/checkout/preview');
+    http.expectNone('/api/orders');
+
+    press('Iniciar compra');
+    http.expectOne('/api/warehouses').flush([]);
+    const answer = (value: string) => {
+      const field = host.querySelector<HTMLInputElement>('#chat-purchase-answer')!;
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+      press('Continuar');
+    };
+    answer('A');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('entre 2 y 120');
+    answer('Ana de Prueba');
+    answer('correo-incompleto');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('correo válido');
+    answer('prueba@example.com');
+    answer('099123456');
+    press('Envío a domicilio');
+    answer('Calle de Prueba 123');
+    for (let i = 0; i < 3; i++) {
+      press('Omitir');
+    }
+    const preview = http.expectOne('/api/checkout/preview');
+    expect(preview.request.body.customer.email).toBe('prueba@example.com');
+    preview.flush({ status: 422, code: 'VALIDATION_ERROR', errors: {
+      'fulfillment.shippingAddress.street': ['Revisá el número de puerta.'],
+    } }, { status: 422, statusText: 'Validation' });
+    fixture.detectChanges();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Revisá el número de puerta.');
+    answer('Calle de Prueba 456');
+    for (let i = 0; i < 3; i++) {
+      press('Omitir');
+    }
+    http.expectOne('/api/checkout/preview').flush({ previewId: 'preview-1', total: 85, lines: [], canConfirm: true });
+    fixture.detectChanges();
+    http.expectNone(messagesUrl);
+    http.expectNone('/api/orders');
+    press('Confirmar compra');
+    const order = http.expectOne('/api/orders');
+    expect(order.request.body).toEqual({ previewId: 'preview-1', confirm: true });
+    const key = order.request.headers.get('Idempotency-Key');
+    expect(key).toMatch(/^[0-9a-f-]{36}$/);
+    order.flush({}, { status: 503, statusText: 'Service unavailable' });
+    fixture.detectChanges();
+    press('Confirmar compra');
+    const retry = http.expectOne('/api/orders');
+    expect(retry.request.headers.get('Idempotency-Key')).toBe(key);
+    retry.flush({ orderNumber: 'MN-000042', total: 85 });
+    fixture.detectChanges();
+    expect(host.textContent).toContain('Compra confirmada');
   });
 
   it('recupera un turno guardado si se pierde la respuesta HTTP', () => {

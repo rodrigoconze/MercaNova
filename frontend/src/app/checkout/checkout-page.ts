@@ -8,7 +8,7 @@ import {
   signal,
 } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CartLine } from '../core/api/cart.models';
 import { CartStore } from '../core/api/cart.service';
 import { CatalogService } from '../core/api/catalog.service';
@@ -21,19 +21,7 @@ import { ErrorAlert } from '../shared/error-alert';
 import { Spinner } from '../shared/spinner';
 import { ToastService } from '../shared/toast.service';
 import { lineIssueText } from '../cart/line-issue';
-
-/** Codes que invalidan el resumen: se pide uno nuevo y el usuario vuelve a confirmar (D13). */
-const REFRESH_PREVIEW_CODES = new Set([
-  'PRICE_CHANGED',
-  'CART_CHANGED',
-  'PREVIEW_EXPIRED',
-  'PREVIEW_USED',
-  'PREVIEW_NOT_FOUND',
-  'PREVIEW_NOT_CONFIRMABLE',
-  'PRODUCT_INACTIVE',
-  'INSUFFICIENT_STOCK',
-  'INSUFFICIENT_STOCK_AT_WAREHOUSE',
-]);
+import { REFRESH_PREVIEW_CODES } from './preview-refresh-codes';
 
 /** Ruta del campo en el JSON (errores 422 del backend) → nombre del control del formulario. */
 const FIELD_CONTROLS: Record<string, string> = {
@@ -61,6 +49,8 @@ export class CheckoutPage implements OnInit {
   private readonly cartStore = inject(CartStore);
   private readonly checkout = inject(CheckoutService);
   private readonly toast = inject(ToastService);
+  protected readonly guided = inject(ActivatedRoute).snapshot.queryParamMap.get('guided') === '1';
+  protected readonly contactStep = signal(this.guided);
 
   protected readonly warehouses = inject(CatalogService).warehouses();
   protected readonly pickupWarehouses = computed(() =>
@@ -140,6 +130,16 @@ export class CheckoutPage implements OnInit {
   }
 
   protected submit(): void {
+    if (this.contactStep()) {
+      const contact = [this.form.controls.fullName, this.form.controls.email, this.form.controls.phone];
+      contact.forEach((control) => control.markAsTouched());
+      if (contact.every((control) => control.valid)) {
+        this.error.set(null);
+        this.contactStep.set(false);
+      }
+      return;
+    }
+
     this.form.markAllAsTouched();
     if (this.form.invalid) {
       return;
@@ -155,7 +155,13 @@ export class CheckoutPage implements OnInit {
 
   protected edit(): void {
     this.error.set(null);
+    this.contactStep.set(this.guided);
     this.step.set('form');
+  }
+
+  protected editContact(): void {
+    this.error.set(null);
+    this.contactStep.set(true);
   }
 
   /** Confirmación explícita del usuario (RF-12): el único camino que crea una orden. */
@@ -208,6 +214,9 @@ export class CheckoutPage implements OnInit {
         this.loadingPreview.set(false);
         const apiError = toApiError(err);
         this.applyFieldErrors(apiError);
+        if (this.guided && ['fullName', 'email', 'phone'].some((key) => this.form.get(key)?.invalid)) {
+          this.contactStep.set(true);
+        }
         // Si el resumen nuevo falla (p. ej. el carrito ya quedó vacío), se muestran los dos motivos.
         this.error.set(keepError ? { ...apiError, detail: keepError.message } : apiError);
         this.preview.set(null);

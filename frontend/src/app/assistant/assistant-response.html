@@ -9,6 +9,41 @@
         <p class="mt-2 font-medium text-brand-900">{{ question }}</p>
       }
     }
+    @if (answer.nextAction) {
+      @if (answer.cart; as cart) {
+        <dl class="mt-2 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-200 pt-2 text-xs text-slate-700">
+          <div class="flex gap-1"><dt>Unidades</dt><dd class="font-semibold">{{ cart.itemCount }}</dd></div>
+          <div class="flex gap-1">
+            <dt>Subtotal del carrito</dt>
+            <dd class="font-semibold">{{ cart.subtotal | currency: 'USD' : 'USD ' }}</dd>
+          </div>
+        </dl>
+        @if (cart.lines.length > 0) {
+          <ul class="mt-2 space-y-1 text-xs text-slate-700" aria-label="Productos del carrito">
+            @for (line of cart.lines; track line.product.productId) {
+              @if (line.issue !== 'PRODUCT_INACTIVE') {
+                <li>{{ line.quantity }} × {{ line.product.name }}</li>
+              }
+            }
+          </ul>
+        }
+      }
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+      @if (canContinueCheckout()) {
+        <button type="button" class="rounded-lg bg-brand-700 px-3 py-1.5 font-semibold text-white disabled:opacity-50"
+          [disabled]="!commandsEnabled()" (click)="startCheckout.emit()">Iniciar compra</button>
+      } @else {
+        <a routerLink="/cart" class="rounded-lg bg-brand-50 px-3 py-1.5 font-semibold text-brand-700"
+          (click)="productOpened.emit()">Ver carrito</a>
+      }
+      @if (answer.cart?.itemCount) {
+        <button type="button" class="rounded-lg px-2 py-1.5 font-semibold text-brand-700 hover:bg-brand-50"
+          [disabled]="!commandsEnabled()" (click)="addMore.emit()">Agregar más productos</button>
+        <a routerLink="/" class="px-2 py-1.5 font-semibold text-brand-700 underline"
+          (click)="productOpened.emit()">Seguir comprando</a>
+      }
+      </div>
+    }
     @if (answer.degraded) {
       <a
         routerLink="/"
@@ -37,6 +72,11 @@
             }}</span>
             <app-stock-badge [availability]="product.availability" />
           </div>
+          @if (product.availability.availableQty > 0 && !answer.cartChanged) {
+            <button type="button" class="mt-2 rounded-md border border-slate-300 px-2.5 py-1 text-sm font-medium text-brand-700 hover:bg-brand-50 disabled:text-slate-400"
+              [disabled]="!commandsEnabled()" [attr.aria-label]="'Agregar al carrito ' + product.name"
+              (click)="addProduct.emit(product.productId)">Agregar al carrito</button>
+          }
         </li>
       }
     </ul>

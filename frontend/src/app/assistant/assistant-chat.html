@@ -14,6 +14,7 @@
         #closeButton
         type="button"
         aria-label="Cerrar el chat"
+        [disabled]="checkoutBusy()"
         class="grid size-9 place-items-center rounded-lg text-xl leading-none hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white"
         (click)="close()"
       >
@@ -21,7 +22,7 @@
       </button>
     </header>
 
-    <div class="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-200 bg-white px-4 py-2">
       <label for="assistant-chat-provider" class="text-sm font-medium text-slate-700">Modelo</label>
       <select
         #providerMenu
@@ -37,8 +38,20 @@
           Gemini
         </option>
       </select>
+      <button
+        type="button"
+        class="ml-auto min-h-9 rounded-lg px-2.5 text-sm font-semibold text-brand-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-600 disabled:text-slate-400"
+        [disabled]="!canStartNewChat()"
+        (click)="startNewChat()"
+      >
+        Nuevo chat
+      </button>
     </div>
 
+    @if (checkoutActive()) {
+      <app-assistant-checkout class="min-h-0 flex-1 overflow-y-auto bg-slate-50 p-4"
+        (finished)="finishCheckout()" (busyChanged)="checkoutBusy.set($event)" />
+    } @else {
     <div
       #transcript
       role="log"
@@ -66,7 +79,9 @@
             <span class="sr-only">Vos: </span>{{ message.text }}
           </p>
         } @else if (message.reply; as reply) {
-          <app-assistant-response [reply]="reply" (productOpened)="close(false)" />
+          <app-assistant-response [reply]="reply" [commandsEnabled]="canUseCartActions()"
+            (productOpened)="close(false)" (addProduct)="addFromCard($event)" (addMore)="focusComposer()"
+            (startCheckout)="startCheckout()" />
         }
       }
 
@@ -120,43 +135,44 @@
         (input)="updateDraft(composer.value)"
         (keydown.enter)="handleEnter($event)"
       ></textarea>
-      @switch (voiceState()) {
-        @case ('permission') {
-          <p role="status" class="text-xs text-slate-600">Esperando permiso para el micrófono…</p>
-        }
-        @case ('recording') {
-          <p role="status" class="text-xs text-slate-600">Grabando hasta 60 segundos…</p>
-        }
-        @case ('transcribing') {
-          <p role="status" class="text-xs text-slate-600">Transcribiendo audio con Gemini…</p>
-        }
-        @default {
-          @if (availability() === 'ready') {
-            @if (!voiceConfigured()) {
-              <p class="text-xs text-slate-600">Voz no disponible. Requiere configurar Gemini.</p>
-            } @else if (!voiceSupported) {
-              <p class="text-xs text-slate-600">El micrófono requiere un navegador compatible y una conexión segura.</p>
-            }
-          }
+      @if (voiceState() === 'idle' && availability() === 'ready') {
+        @if (!voiceConfigured()) {
+          <p class="text-xs text-slate-600">Voz no disponible. Requiere configurar Gemini.</p>
+        } @else if (!voiceSupported) {
+          <p class="text-xs text-slate-600">El micrófono requiere un navegador compatible y una conexión segura.</p>
         }
       }
-      <div class="flex items-center justify-between gap-3">
-        @if (voiceState() === 'recording') {
-          <button type="button" class="text-sm font-semibold text-brand-700 underline" (click)="stopVoice()">
-            Detener y transcribir
-          </button>
-        } @else if (voiceState() !== 'idle') {
-          <button type="button" class="text-sm font-semibold text-brand-700 underline" (click)="cancelVoice()">
-            Cancelar
-          </button>
-        } @else if (voiceConfigured() && voiceSupported) {
-          <button type="button" class="text-sm font-semibold text-brand-700 underline disabled:text-slate-500"
-            title="Transcribir con Gemini"
-            [disabled]="!canWrite() || pending() !== null" (click)="recordVoice()">
-            Usar micrófono
-          </button>
-        }
-        <span id="assistant-chat-counter" class="text-xs tabular-nums text-slate-600">
+      <div class="flex min-h-11 items-center gap-2.5">
+        <div class="flex min-w-0 flex-1 items-center gap-2.5">
+          @if (voiceState() !== 'idle' || (voiceConfigured() && voiceSupported)) {
+            <button
+              type="button"
+              class="voice-button relative isolate grid size-11 shrink-0 place-items-center rounded-full border border-brand-100 bg-brand-50 text-brand-700 hover:bg-brand-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-500"
+              [attr.data-state]="voiceState()"
+              [attr.aria-label]="voiceAction()"
+              [title]="voiceAction()"
+              [disabled]="voiceState() === 'idle' && (!canWrite() || pending() !== null)"
+              (click)="handleVoiceAction()"
+            >
+              @switch (voiceState()) {
+                @case ('idle') {
+                  <span class="voice-mic" aria-hidden="true"></span>
+                }
+                @case ('recording') {
+                  <span class="voice-stop" aria-hidden="true"></span>
+                }
+                @case ('transcribing') {
+                  <span class="voice-lines" aria-hidden="true"><i></i><i></i><i></i></span>
+                }
+                @default {
+                  <span class="voice-wait" aria-hidden="true"></span>
+                }
+              }
+            </button>
+          }
+          <span role="status" class="text-xs leading-tight text-slate-600">{{ voiceStatus() }}</span>
+        </div>
+        <span id="assistant-chat-counter" class="shrink-0 text-xs tabular-nums text-slate-600">
           {{ draft().length }}/{{ maxLength }} <span class="sr-only">caracteres</span>
         </span>
         <button
@@ -168,6 +184,7 @@
         </button>
       </div>
     </form>
+    }
   </section>
 } @else {
   <button

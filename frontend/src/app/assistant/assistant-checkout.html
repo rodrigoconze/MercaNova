@@ -1,0 +1,98 @@
+<section class="mx-auto grid max-w-md gap-3 text-sm text-slate-800" aria-labelledby="chat-purchase-title">
+  <h3 id="chat-purchase-title" class="text-base font-semibold">Compra en el chat</h3>
+
+  @if (error()) {
+    <p class="rounded-lg border border-red-200 bg-red-50 p-3 text-stock-out" role="alert">{{ error() }}</p>
+  }
+
+  @if (field(); as question) {
+    <form class="grid gap-3 rounded-xl border border-slate-200 bg-white p-3" (submit)="submit($event)" novalidate>
+      <label for="chat-purchase-answer" class="font-semibold" aria-live="polite">{{ question.label }}</label>
+      <input
+        #answer id="chat-purchase-answer" [type]="question.type" [value]="value()"
+        [attr.autocomplete]="question.autocomplete" [attr.aria-invalid]="!!error()"
+        class="rounded-lg border border-slate-300 px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-brand-600"
+        (input)="value.set(answer.value)"
+      />
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" class="rounded-lg bg-brand-700 px-3 py-2 font-semibold text-white">Continuar</button>
+        @if (question.min === 0) {
+          <button type="button" class="rounded-lg px-3 py-2 font-semibold text-brand-700" (click)="submit($event, true)">Omitir</button>
+        }
+      </div>
+    </form>
+  } @else if (step() === 'method') {
+    <p class="rounded-xl border border-slate-200 bg-white p-3 font-semibold">¿Cómo querés recibir el pedido?</p>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="rounded-lg border border-slate-300 bg-white p-2" (click)="chooseMethod('SHIPPING')">Envío a domicilio</button>
+      <button type="button" class="rounded-lg border border-slate-300 bg-white p-2" (click)="chooseMethod('PICKUP')">Retiro en sucursal</button>
+    </div>
+  } @else if (step() === 'pickup') {
+    <p class="font-semibold">¿En qué sucursal querés retirar el pedido?</p>
+    @if (warehouses.isLoading()) {
+      <p role="status">Cargando sucursales…</p>
+    } @else if (pickupWarehouses().length > 0) {
+      <div class="flex flex-wrap gap-2">
+        @for (warehouse of pickupWarehouses(); track warehouse.warehouseId) {
+          <button type="button" class="rounded-lg border border-slate-300 bg-white p-2"
+            (click)="chooseWarehouse(warehouse.warehouseId)">{{ warehouse.name }} ({{ warehouse.city }})</button>
+        }
+      </div>
+    } @else {
+      <p role="alert">No hay sucursales disponibles para elegir.</p>
+    }
+    <button type="button" class="justify-self-start font-semibold text-brand-700" (click)="goTo('method')">Cambiar forma de entrega</button>
+  } @else if (step() === 'preview') {
+    @if (busy()) {
+      <p role="status">Estoy preparando el resumen de tu compra…</p>
+    } @else {
+      <button type="button" class="justify-self-start font-semibold text-brand-700" (click)="loadPreview()">Volver a pedir el resumen</button>
+    }
+  } @else if (step() === 'review' && preview(); as summary) {
+    <div class="grid gap-2 rounded-xl border border-slate-200 bg-white p-3">
+      <p class="font-semibold">Revisá el pedido antes de confirmar</p>
+      <ul class="space-y-1">
+        @for (line of summary.lines; track line.product.productId) {
+          <li>
+            {{ line.quantity }} × {{ line.product.name }} · {{ line.lineTotal | currency: 'USD' : 'USD ' }}
+            @if (issueText(line); as issue) { <span class="block text-stock-out">{{ issue }}</span> }
+          </li>
+        }
+      </ul>
+      <p>{{ summary.customer?.fullName }} · {{ summary.customer?.email }} · {{ summary.customer?.phone }}</p>
+      @if (summary.fulfillment?.method === 'SHIPPING') {
+        <p>Envío a {{ summary.fulfillment?.shippingAddress?.street }}
+          @if (summary.fulfillment?.shippingAddress?.city; as city) { · {{ city }} }
+          @if (summary.fulfillment?.shippingAddress?.department; as department) { · {{ department }} }
+        </p>
+        @if (summary.fulfillment?.shippingAddress?.notes; as notes) { <p>{{ notes }}</p> }
+      } @else {
+        @for (warehouse of pickupWarehouses(); track warehouse.warehouseId) {
+          @if (warehouse.warehouseId === summary.fulfillment?.pickupWarehouseId) {
+            <p>Retiro en {{ warehouse.name }} ({{ warehouse.city }})</p>
+          }
+        }
+      }
+      <p class="border-t border-slate-200 pt-2 font-semibold">Total {{ summary.total | currency: 'USD' : 'USD ' }}</p>
+      @if (summary.paymentNote) { <p class="text-xs text-slate-600">{{ summary.paymentNote }}</p> }
+      @if (summary.canConfirm) {
+        <button type="button" class="rounded-lg bg-brand-700 p-2 font-semibold text-white disabled:opacity-50" [disabled]="busy()" (click)="confirm()">
+          {{ busy() ? 'Confirmando…' : 'Confirmar compra' }}
+        </button>
+      } @else {
+        <p role="status" class="text-stock-out">Revisá los problemas del carrito antes de confirmar.</p>
+      }
+      <button type="button" class="justify-self-start font-semibold text-brand-700 disabled:opacity-50" [disabled]="busy()" (click)="goTo('fullName')">Modificar datos</button>
+    </div>
+  } @else if (order(); as confirmed) {
+    <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3" role="status">
+      <p class="font-semibold">Compra confirmada</p>
+      <p>Orden {{ confirmed.orderNumber }} · {{ confirmed.total | currency: 'USD' : 'USD ' }}</p>
+      <a class="font-semibold text-brand-700 underline" [routerLink]="['/orders', confirmed.orderNumber]" (click)="finished.emit()">Ver la orden</a>
+    </div>
+  }
+
+  <button type="button" class="justify-self-start font-semibold text-brand-700 disabled:opacity-50" [disabled]="busy()" (click)="finished.emit()">
+    {{ step() === 'review' ? 'Seguir comprando en el chat' : 'Volver al chat' }}
+  </button>
+</section>

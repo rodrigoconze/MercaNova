@@ -28,6 +28,7 @@ export interface AssistantReply {
   comparison?: Comparison | null;
   cartChanged?: boolean;
   cart?: Cart;
+  nextAction?: 'cart' | 'checkout';
   degraded: boolean;
 }
 
